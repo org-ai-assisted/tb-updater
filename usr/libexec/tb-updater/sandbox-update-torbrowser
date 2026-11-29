@@ -363,7 +363,9 @@ validate_uuid() {
 ## Save the SBOM fragment from update-torbrowser into the global fragments dir.
 save_sbom_fragment() {
   local src dest sbom_fragments_dir src_real base_real
-  sbom_fragments_dir='/usr/share/sbom/fragments.d'
+  ## Hardcoded in production; overridable only so the symlink-escape guard below
+  ## can be unit-tested without writing under '/usr/share' (sanctioned test seam).
+  sbom_fragments_dir="${TB_SBOM_FRAGMENTS_DIR:-/usr/share/sbom/fragments.d}"
   src="${root_browser_dir}/.cache/${tb_install_folder}/sbom-fragment.json"
 
   ## tb_browser_name is used as part of the destination filename.
