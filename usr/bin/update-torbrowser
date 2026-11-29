@@ -276,7 +276,7 @@ root_check() {
 
 qubes_template_check() {
    local tb_sandbox_exit_code
-   if ! [ -f /run/qubes/this-is-templatevm ]; then
+   if ! [ -f "${QUBES_TEMPLATE_MARKER:-/run/qubes/this-is-templatevm}" ]; then
       log notice "Not running in a Qubes TemplateVM, ok."
       return 0
    fi
