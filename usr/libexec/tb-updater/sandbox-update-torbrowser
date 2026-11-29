@@ -531,9 +531,17 @@ publish_browser_to_global_dir() {
   fi
   mv -- "${staging_dir}" "${root_browser_dir}"
   tb_publish_staging_dir=''
-  safe-rm --recursive --force -- "${backup_dir}"
 
-  save_sbom_fragment
+  ## Past this point the new install is already live and correct. A failure
+  ## retiring the old backup, or writing the SBOM fragment, must NOT fail the
+  ## whole run (under errexit that would trip error_handler and report a
+  ## successful publish as a failure to the postinst). A leftover backup dir is
+  ## harmless -- recover_interrupted_publish clears a stale '.old' next run.
+  safe-rm --recursive --force -- "${backup_dir}" \
+    || log warn "Could not remove old install backup '${backup_dir}'; harmless, cleared on the next run."
+
+  save_sbom_fragment \
+    || log warn "SBOM fragment update failed after a successful publish; the install is live and correct."
 }
 
 sandbox_update_torbrowser() {
