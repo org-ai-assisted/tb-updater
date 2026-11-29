@@ -1521,6 +1521,15 @@ y/n?"
 tb_version_processing() {
    if [ "${tb_hard_reset:-}" == "true" ]; then
       tbb_version_stripped="${tbb_version_previous_downloaded_version_stripped}"
+      ## --reset reuses the previously-downloaded version (from a local state
+      ## file) instead of the regex-validated remote one. Re-validate it with
+      ## the SAME check the remote feed gets, so a corrupted/garbage local state
+      ## value cannot flow unvalidated into the download filenames and paths
+      ## built below.
+      if ! tb_version_looks_valid "${tbb_version_stripped}"; then
+         log error "in function tb_version_processing: previously-downloaded version '${tbb_version_stripped}' is not a valid version number; refusing --reset."
+         tb_exit_function 19
+      fi
    fi
 
    if [ "${tbb_version_stripped:-}" = "" ]; then
