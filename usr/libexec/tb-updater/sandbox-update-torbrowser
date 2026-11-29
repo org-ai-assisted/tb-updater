@@ -418,6 +418,50 @@ recover_interrupted_publish() {
   safe-rm --recursive --force -- "${root_browser_dir}.tmp" "${root_browser_dir}.old"
 }
 
+## Best-effort EARLY failure on insufficient free space: a copy that would run
+## the target filesystem out of space is caught HERE, before the publish starts,
+## with a clear message -- instead of surfacing as a confusing mid-copy abort.
+## Peak usage during publish is one full staged copy of the source tree while the
+## previous install still occupies its own (already-allocated) space, so require
+## the measured source size plus 10% headroom to be free. ADVISORY: the atomic
+## swap already guarantees the live install is never corrupted, so if the probe
+## cannot measure (du/df unavailable or unparseable output) we proceed rather than
+## block a legitimate publish. 'return', never 'exit': the caller owns strict mode.
+preflight_free_space_check() {
+  local need_bytes avail_bytes required_bytes target_parent src du_out
+  need_bytes=0
+  for src in "${tb_updater_home}/${tb_install_folder_dot}" \
+             "${tb_updater_home}/.cache/${tb_install_folder}"; do
+    [ -d "${src}" ] || continue
+    if ! du_out="$(du --summarize --one-file-system --block-size=1 -- "${src}" 2>/dev/null)"; then
+      log notice "Free-space pre-flight: cannot size '${src}', skipping check."
+      return 0
+    fi
+    du_out="${du_out%%[[:space:]]*}"
+    [[ "${du_out}" =~ ^[0-9]+$ ]] || return 0
+    need_bytes=$(( need_bytes + du_out ))
+  done
+
+  target_parent="$(dirname -- "${root_browser_dir}")"
+  if ! avail_bytes="$(df --output=avail --block-size=1 -- "${target_parent}" 2>/dev/null | tail -n1)"; then
+    log notice "Free-space pre-flight: cannot read free space on '${target_parent}', skipping check."
+    return 0
+  fi
+  avail_bytes="${avail_bytes//[[:space:]]/}"
+  [[ "${avail_bytes}" =~ ^[0-9]+$ ]] || return 0
+
+  ## 10% headroom over the measured source size (filesystem metadata, partial
+  ## blocks, concurrent churn).
+  required_bytes=$(( need_bytes + need_bytes / 10 ))
+
+  if (( avail_bytes < required_bytes )); then
+    log error "Refusing to publish Tor Browser: insufficient free space on '${target_parent}'. Need ~${required_bytes} bytes (source ${need_bytes} + 10% headroom), have ${avail_bytes} bytes. The existing install at '${root_browser_dir}' is left untouched."
+    return 1
+  fi
+  log notice "Free-space pre-flight OK on '${target_parent}': need ~${required_bytes} bytes, have ${avail_bytes} bytes."
+  return 0
+}
+
 ## Publish the freshly installed browser from the tb-updater work tree to the
 ## system-wide '${root_browser_dir}' (/var/cache/tb-binary) ATOMICALLY. Build the
 ## complete tree -- copy, root ownership, world-readable modes -- in a
@@ -440,6 +484,10 @@ publish_browser_to_global_dir() {
   fi
 
   log notice "Found browser installation in '${tb_updater_home}', publishing to '${root_browser_dir}'."
+
+  ## Fail LOUD and EARLY on insufficient free space, before touching anything --
+  ## nothing (staging, backup, live dir) is modified above this point.
+  preflight_free_space_check
 
   staging_dir="${root_browser_dir}.tmp"
   backup_dir="${root_browser_dir}.old"
