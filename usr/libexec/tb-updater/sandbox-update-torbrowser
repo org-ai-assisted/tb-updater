@@ -785,19 +785,9 @@ main() {
     exit 1
   fi
 
-  ## lockfile.sh needs /run/user/0 to exist. It might not if this script is run
-  ## during an image build or package configuration.
-  tb_lock_runtime_dir="${XDG_RUNTIME_DIR:-/run/user/0}"
-  if [ ! -d "${tb_lock_runtime_dir}" ] || [ -L "${tb_lock_runtime_dir}" ]; then
-    ## In case it's a symlink.
-    safe-rm --force -- "${tb_lock_runtime_dir}"
-    # shellcheck disable=SC2174
-    [ -d /run/user ] || mkdir --mode=0755 -- /run/user
-    # shellcheck disable=SC2174
-    [ -d /run/user/0 ] || mkdir --mode=0700 -- /run/user/0
-    export XDG_RUNTIME_DIR="/run/user/0"
-  fi
-
+  ## No /run/user/0 provisioning needed: lockfile.sh self-locks under the root-owned
+  ## /run/flocker/<uid>, which it creates on demand when run by root (as here) before
+  ## any user session exists (image build / package configuration).
   # shellcheck source=../../../../helper-scripts/usr/libexec/helper-scripts/lockfile.sh
   source "${HELPER_SCRIPTS_PATH:-}"/usr/libexec/helper-scripts/lockfile.sh
 
