@@ -228,6 +228,7 @@ progressbaridx=""
 tb_documentation_base_url_clearnet="${tb_documentation_base_url_clearnet:-}"
 tb_wiki="${tb_wiki:-}"
 TITLE="${TITLE:-}"
+IDENTIFIER="${IDENTIFIER:-torbrowser-downloader}"
 
 trap "tb_error_handler" ERR
 
