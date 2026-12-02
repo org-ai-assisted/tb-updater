@@ -17,7 +17,17 @@ dist-ai-tests:
   ## safe-rm: sandbox-update-torbrowser's publish/cleanup paths call it (via the
   ## helper-scripts Depends on a real install); test_publish_atomic drives those
   ## paths, so require the real tool in CI rather than stub it.
-  apt-packages: "python3 python3-pytest safe-rm"
+  ## psmisc (killall): an update-torbrowser Depend its tb_sanity_tests requires.
+  ## dist-system-metadata: an update-torbrowser Depend that ships the
+  ## /usr/share/dist-system-metadata/tb-updater/tbb_hardcoded_version_{stable,alpha}
+  ## files update-torbrowser SOURCEs unconditionally (tb_local_version_detection) --
+  ## absent, it aborts before any scenario logic. The e2e's fixture feed overrides the
+  ## version, so only the file's PRESENCE matters.
+  ## The install-based e2e suite drives the REAL update-torbrowser; the all-suites
+  ## sandbox sweep provisions this union (the files-only privleap-escape install pulls
+  ## no apt Depends), so without these update-torbrowser aborts. pv/jq/sq/sqop/curl/
+  ## libarchive-tools are also Depends but ship in the base/sibling provisioning.
+  apt-packages: "python3 python3-pytest safe-rm psmisc dist-system-metadata"
   ## version-validator sources helper-scripts' strings.bsh / has.bsh by absolute
   ## path; provide helper-scripts at the repo-sibling path so shellcheck -x
   ## follows the '# shellcheck source=' directives in the isolated CI checkout
