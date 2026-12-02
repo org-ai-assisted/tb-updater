@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/bin/bash -e
 
 ## Copyright (C) 2026 - 2026 ENCRYPTED SUPPORT LLC <adrelanos@whonix.org>
 ## See the file COPYING for copying conditions.
@@ -7,13 +7,13 @@
 ## postinst, which may run under a torsocks'd apt due to uwtwrapper. torsocks
 ## breaks sudo. Use setpriv-tb-updater instead, as this works with torsocks.
 
-set -o errexit
-set -o nounset
-set -o errtrace
-set -o pipefail
-shopt -s inherit_errexit
-shopt -s shift_verbose
-export LC_ALL=C
+## provides was_executed
+# shellcheck source=../../../../helper-scripts/usr/libexec/helper-scripts/check_runtime.bsh
+source "${HELPER_SCRIPTS_PATH:-}"/usr/libexec/helper-scripts/check_runtime.bsh || true
+if ! declare -F was_executed >/dev/null; then
+  printf '%s\n' "$0: ERROR: cannot source check_runtime.bsh!" >&2
+  exit 1
+fi
 
 who_ami="$(whoami)"
 
@@ -29,34 +29,19 @@ source "${HELPER_SCRIPTS_PATH:-}"/usr/libexec/helper-scripts/log_run_die.sh
 # shellcheck source=../../../../helper-scripts/usr/libexec/helper-scripts/light_sleep.bsh
 source "${HELPER_SCRIPTS_PATH:-}"/usr/libexec/helper-scripts/light_sleep.bsh
 
-if [ "$(id -u)" != '0' ]; then
-  log error "This script requires root privileges!"
-  exit 1
-fi
-
-## lockfile.sh needs /run/user/0 to exist. It might not if this script is run
-## during an image build or package configuration.
-tb_lock_runtime_dir="${XDG_RUNTIME_DIR:-/run/user/0}"
-if [ ! -d "${tb_lock_runtime_dir}" ] || [ -L "${tb_lock_runtime_dir}" ]; then
-  ## In case it's a symlink.
-  safe-rm --force -- "${tb_lock_runtime_dir}"
-  # shellcheck disable=SC2174
-  mkdir --mode=0700 --parents -- /run/user/0
-  chmod 0700 -- /run/user/0
-  export XDG_RUNTIME_DIR="/run/user/0"
-fi
-
-# shellcheck source=../../../../helper-scripts/usr/libexec/helper-scripts/lockfile.sh
-source "${HELPER_SCRIPTS_PATH:-}"/usr/libexec/helper-scripts/lockfile.sh
-
-has setfacl
-
-tb_updater_home='/var/lib/tb-updater/work'
+## tb_updater_home default is fixed; overridable only so the dist-ai regression
+## test can point the publish step at a fixture tree.
+tb_updater_home="${tb_updater_home:-/var/lib/tb-updater/work}"
 tb_updater_run_dir="/run/user/$(id -u tb-updater)"
 wl_sock="${tb_updater_run_dir}/wayland-0"
 use_x11_gui='false'
 tb_updater_cgroup=''
 tb_updater_cgroup_name=''
+
+## Set to the publish staging dir while publish_browser_to_global_dir builds it,
+## so cleanup() removes a half-built tree if a build step aborts under errexit.
+## Empty before any publish runs and once the atomic swap completes.
+tb_publish_staging_dir=''
 
 ## Browser-specific settings inherited from the wrapper in /usr/bin (e.g.
 ## update-mullvadbrowser, update-i2pbrowser). Fall back to Tor Browser
@@ -234,6 +219,14 @@ purge_stash() {
 cleanup() {
   local xhost_output cgroup_empty_str cgroup_drained poll_count
 
+  ## Remove a half-built publish staging tree if a build step aborted mid-way.
+  ## The live '${root_browser_dir}' is never touched before the atomic swap, so
+  ## this only discards an incomplete copy, never the previous good install.
+  if [ -n "${tb_publish_staging_dir}" ]; then
+    safe-rm --recursive --force -- "${tb_publish_staging_dir}" \
+      || log warn "Cannot remove publish staging dir '${tb_publish_staging_dir}'!"
+  fi
+
   if [ -n "${tb_updater_cgroup}" ] && validate_uuid "${tb_updater_cgroup_name}"; then
     cgroup_empty_str="populated 0
 frozen 0"
@@ -303,8 +296,6 @@ error_handler() {
   exit "${error_code}"
 }
 
-trap error_handler EXIT INT TERM
-
 exit_clean() {
   local exit_code
   exit_code="${1:-}"
@@ -369,8 +360,199 @@ validate_uuid() {
   return 1
 }
 
+## Save the SBOM fragment from update-torbrowser into the global fragments dir.
+save_sbom_fragment() {
+  local src dest sbom_fragments_dir src_real base_real
+  ## Hardcoded in production; overridable only so the symlink-escape guard below
+  ## can be unit-tested without writing under '/usr/share' (sanctioned test seam).
+  sbom_fragments_dir="${TB_SBOM_FRAGMENTS_DIR:-/usr/share/sbom/fragments.d}"
+  src="${root_browser_dir}/.cache/${tb_install_folder}/sbom-fragment.json"
+
+  ## tb_browser_name is used as part of the destination filename.
+  case "${tb_browser_name}" in
+    */*|''|.|..)
+      log warn "Refusing SBOM fragment save: unsafe browser name '${tb_browser_name}'."
+      return 0
+      ;;
+  esac
+  dest="${sbom_fragments_dir}/${tb_browser_name}.cdx.json"
+
+  ## ${root_browser_dir} is trusted to be safe, but anything inside it may try
+  ## to symlink to something outside of it, like e.g. /etc/shadow, which could
+  ## cause data exposure.
+  src_real="$(readlink --canonicalize-existing -- "${src}" 2>/dev/null)" || src_real=''
+  base_real="$(readlink --canonicalize-existing -- "${root_browser_dir}" 2>/dev/null)" || base_real=''
+  if [ -z "${src_real}" ] || [ -z "${base_real}" ] || [ -L "${src}" ] \
+    || [ ! -f "${src_real}" ] || [ "${src_real#"${base_real}"/}" = "${src_real}" ]; then
+    log notice "No valid in-tree SBOM fragment at '${src}'; removing any stale '${dest}'."
+    safe-rm --force -- "${dest}" \
+      || log warn "Cannot remove stale SBOM fragment '${dest}'."
+    return 0
+  fi
+  if ! mkdir --parents -- "${sbom_fragments_dir}"; then
+    log warn "Cannot create '${sbom_fragments_dir}', skipping SBOM fragment save."
+    return 0
+  fi
+  if install --mode=0644 -- "${src_real}" "${dest}"; then
+    log notice "Saved SBOM fragment to '${dest}'."
+  else
+    log warn "Cannot save SBOM fragment to '${dest}'."
+  fi
+  return 0
+}
+
+## Recover from a crash during the atomic swap in publish_browser_to_global_dir.
+## The swap retires the previous tree to '<dir>.old' and moves the freshly built
+## tree from '<dir>.tmp' into place with two renames; a kill between them can leave
+## '${root_browser_dir}' absent with the good tree still in '.tmp' (fully built) or
+## '.old' (previous). Restore the best available, then discard any stale
+## staging/backup trees. A build that aborted BEFORE the swap leaves
+## '${root_browser_dir}' present and only a partial '.tmp'; the existence guard
+## keeps that partial from being pulled in.
+recover_interrupted_publish() {
+  if [ ! -e "${root_browser_dir}" ]; then
+    if [ -d "${root_browser_dir}.tmp" ]; then
+      mv -- "${root_browser_dir}.tmp" "${root_browser_dir}"
+    elif [ -d "${root_browser_dir}.old" ]; then
+      mv -- "${root_browser_dir}.old" "${root_browser_dir}"
+    fi
+  fi
+  safe-rm --recursive --force -- "${root_browser_dir}.tmp" "${root_browser_dir}.old"
+}
+
+## Best-effort EARLY failure on insufficient free space: a copy that would run
+## the target filesystem out of space is caught HERE, before the publish starts,
+## with a clear message -- instead of surfacing as a confusing mid-copy abort.
+## Peak usage during publish is one full staged copy of the source tree while the
+## previous install still occupies its own (already-allocated) space, so require
+## the measured source size plus 10% headroom to be free. ADVISORY: the atomic
+## swap already guarantees the live install is never corrupted, so if the probe
+## cannot measure (du/df unavailable or unparseable output) we proceed rather than
+## block a legitimate publish. 'return', never 'exit': the caller owns strict mode.
+preflight_free_space_check() {
+  local need_bytes avail_bytes required_bytes target_parent src du_out
+  need_bytes=0
+  for src in "${tb_updater_home}/${tb_install_folder_dot}" \
+             "${tb_updater_home}/.cache/${tb_install_folder}"; do
+    [ -d "${src}" ] || continue
+    if ! du_out="$(du --summarize --one-file-system --block-size=1 -- "${src}" 2>/dev/null)"; then
+      log notice "Free-space pre-flight: cannot size '${src}', skipping check."
+      return 0
+    fi
+    du_out="${du_out%%[[:space:]]*}"
+    [[ "${du_out}" =~ ^[0-9]+$ ]] || return 0
+    need_bytes=$(( need_bytes + du_out ))
+  done
+
+  target_parent="$(dirname -- "${root_browser_dir}")"
+  if ! avail_bytes="$(df --output=avail --block-size=1 -- "${target_parent}" 2>/dev/null | tail -n1)"; then
+    log notice "Free-space pre-flight: cannot read free space on '${target_parent}', skipping check."
+    return 0
+  fi
+  avail_bytes="${avail_bytes//[[:space:]]/}"
+  [[ "${avail_bytes}" =~ ^[0-9]+$ ]] || return 0
+
+  ## 10% headroom over the measured source size (filesystem metadata, partial
+  ## blocks, concurrent churn).
+  required_bytes=$(( need_bytes + need_bytes / 10 ))
+
+  if (( avail_bytes < required_bytes )); then
+    log error "Refusing to publish Tor Browser: insufficient free space on '${target_parent}'. Need ~${required_bytes} bytes (source ${need_bytes} + 10% headroom), have ${avail_bytes} bytes. The existing install at '${root_browser_dir}' is left untouched."
+    return 1
+  fi
+  log notice "Free-space pre-flight OK on '${target_parent}': need ~${required_bytes} bytes, have ${avail_bytes} bytes."
+  return 0
+}
+
+## Publish the freshly installed browser from the tb-updater work tree to the
+## system-wide '${root_browser_dir}' (/var/cache/tb-binary) ATOMICALLY. Build the
+## complete tree -- copy, root ownership, world-readable modes -- in a
+## same-filesystem staging dir, then swap it into place with renames. The previous
+## install is retired ONLY after the new one is fully built, so a mid-build failure
+## (ENOSPC, a bad file, a kill) can never leave a partial, world-unreadable or
+## '.cache/tb'-less tree in the published location -- the failure that shipped
+## broken Tor Browser installs to Qubes DispVMs (browser present but unreadable by
+## the 'user' account, so the DispVM exits the moment Tor Browser launches). Must
+## run as root (sets root:root ownership). 'return', never 'exit': the caller owns
+## strict mode.
+publish_browser_to_global_dir() {
+  local staging_dir backup_dir
+
+  ## '.tb/tor-browser' is the authoritative "an install happened this run" signal.
+  ## Without it there is nothing new to publish; leave the existing install alone.
+  if [ ! -d "${tb_updater_home}/${tb_install_folder_dot}/${tb_browser_name}" ]; then
+    log notice "No freshly installed browser under '${tb_updater_home}'; keeping existing '${root_browser_dir}'."
+    return 0
+  fi
+
+  log notice "Found browser installation in '${tb_updater_home}', publishing to '${root_browser_dir}'."
+
+  ## Fail LOUD and EARLY on insufficient free space, before touching anything --
+  ## nothing (staging, backup, live dir) is modified above this point.
+  preflight_free_space_check
+
+  staging_dir="${root_browser_dir}.tmp"
+  backup_dir="${root_browser_dir}.old"
+
+  ## Discard any leftover staging/backup trees from a prior interrupted run before
+  ## reusing the names.
+  safe-rm --recursive --force -- "${staging_dir}" "${backup_dir}"
+
+  ## Register the staging dir so cleanup() discards it if a build step below aborts
+  ## under errexit. The live '${root_browser_dir}' is untouched until the swap.
+  tb_publish_staging_dir="${staging_dir}"
+
+  mkdir --parents -- "${staging_dir}"
+  cp --recursive -- "${tb_updater_home}/${tb_install_folder_dot}" "${staging_dir}/"
+
+  ## '.cache/${tb_install_folder}' (version-save file, SBOM fragment) is expected
+  ## but not required: publish the browser even if it is absent rather than aborting
+  ## and shipping nothing. Downstream readers already treat it as optional.
+  if [ -d "${tb_updater_home}/.cache/${tb_install_folder}" ]; then
+    mkdir --parents -- "${staging_dir}/.cache"
+    cp --recursive -- "${tb_updater_home}/.cache/${tb_install_folder}" "${staging_dir}/.cache/"
+  else
+    log warn "'${tb_updater_home}/.cache/${tb_install_folder}' is missing; publishing the browser without it."
+  fi
+
+  ## By default the browser's files carry restrictive modes such as '0600' and
+  ## '0700', preventing other users (the DispVM 'user' account) from reading or
+  ## copying the browser. Grant all users read, make directories and existing
+  ## executables traversable/executable, keep write to the owner, and root-own the
+  ## tree to prevent tampering. Applied to the STAGING tree before the swap, so the
+  ## published tree is never world-unreadable, not even momentarily.
+  ## https://superuser.com/questions/168578/why-must-a-folder-be-executable
+  chown --recursive -- root:root "${staging_dir}"
+  chmod --recursive og+rX -- "${staging_dir}"
+  chmod --recursive u+rwX -- "${staging_dir}"
+
+  ## Atomic swap -- renames only (metadata), so no ENOSPC/partial-copy failure can
+  ## occur here. The previous install is retired only once the new one is in place.
+  if [ -e "${root_browser_dir}" ]; then
+    mv -- "${root_browser_dir}" "${backup_dir}"
+  fi
+  mv -- "${staging_dir}" "${root_browser_dir}"
+  tb_publish_staging_dir=''
+
+  ## Past this point the new install is already live and correct. A failure
+  ## retiring the old backup, or writing the SBOM fragment, must NOT fail the
+  ## whole run (under errexit that would trip error_handler and report a
+  ## successful publish as a failure to the postinst). A leftover backup dir is
+  ## harmless -- recover_interrupted_publish clears a stale '.old' next run.
+  safe-rm --recursive --force -- "${backup_dir}" \
+    || log warn "Could not remove old install backup '${backup_dir}'; harmless, cleared on the next run."
+
+  save_sbom_fragment \
+    || log warn "SBOM fragment update failed after a successful publish; the install is live and correct."
+}
+
 sandbox_update_torbrowser() {
   local _ gui_enabled resume_enabled orig_wl_sock gui_ready sock_owner xhost_output
+
+  ## Armed here (not at top level) so sourcing this file for a test does not
+  ## install an EXIT trap in the sourcing shell. error_handler / exit_clean
+  ## disarm it themselves.
+  trap error_handler EXIT INT TERM
 
   log notice "Start."
 
@@ -391,6 +573,11 @@ sandbox_update_torbrowser() {
   ## by error_handler) survives and is either restored or purged
   ## below based on '--resume'.
   cleanup
+
+  ## Repair a prior run that was killed mid-swap (live dir absent, good tree in
+  ## '.tmp'/'.old') and clear any stale staging/backup trees before publishing.
+  recover_interrupted_publish
+
   if [ "${resume_enabled}" = 'true' ]; then
     restore_tarball_from_stash
   else
@@ -572,32 +759,7 @@ sandbox_update_torbrowser() {
     /usr/libexec/tb-updater/setpriv-tb-updater "${updater_cmd}" "${@}"
   fi
 
-  if [ -d "${tb_updater_home}/${tb_install_folder_dot}/${tb_browser_name}" ] \
-    && [ -d "${tb_updater_home}/.cache/${tb_install_folder}" ]; then
-    log notice "Found browser installation in '${tb_updater_home}', moving to '${root_browser_dir}'."
-    mkdir --parents -- "${root_browser_dir}"
-    shopt -s dotglob
-    shopt -s nullglob
-    safe-rm --recursive --force -- "${root_browser_dir}"/*
-    shopt -u dotglob
-    shopt -u nullglob
-    cp --recursive -- "${tb_updater_home}/${tb_install_folder_dot}" "${root_browser_dir}/"
-    mkdir --parents -- "${root_browser_dir}/.cache"
-    cp --recursive -- "${tb_updater_home}/.cache/${tb_install_folder}" "${root_browser_dir}/.cache/"
-
-    ## By default, the browser's files will end up with restrictive
-    ## permissions such as '0600' and '0700', preventing other users from
-    ## copying the browser to their home directory. To fix this, ensure that
-    ## all users have read permissions, all directories are readable and
-    ## "executable"
-    ## (https://superuser.com/questions/168578/why-must-a-folder-be-executable),
-    ## and all executables can be executed by the owning user. Do not open up
-    ## write permissions to any user other than the owner, and make sure the
-    ## system-wide location is owned by root to prevent tampering.
-    chown --recursive -- root:root "${root_browser_dir}"
-    chmod --recursive og+rX -- "${root_browser_dir}"
-    chmod --recursive u+rwX -- "${root_browser_dir}"
-  fi
+  publish_browser_to_global_dir
 
   ## Drop the stash on success so a later '--resume' run doesn't
   ## try to resume against a download that's already been installed.
@@ -609,4 +771,33 @@ sandbox_update_torbrowser() {
   exit_clean 0
 }
 
-sandbox_update_torbrowser "${@}"
+main() {
+  set -o errexit
+  set -o nounset
+  set -o errtrace
+  set -o pipefail
+  shopt -s inherit_errexit
+  shopt -s shift_verbose
+  export LC_ALL=C
+
+  if [ "$(id -u)" != '0' ]; then
+    log error "This script requires root privileges!"
+    exit 1
+  fi
+
+  ## No /run/user/0 provisioning needed: lockfile.sh self-locks under the root-owned
+  ## /run/flocker/<uid>, which it creates on demand when run by root (as here) before
+  ## any user session exists (image build / package configuration).
+  # shellcheck source=../../../../helper-scripts/usr/libexec/helper-scripts/lockfile.sh
+  source "${HELPER_SCRIPTS_PATH:-}"/usr/libexec/helper-scripts/lockfile.sh
+
+  has setfacl
+
+  sandbox_update_torbrowser "$@"
+}
+
+## Only auto-run when executed, not when sourced (the dist-ai tb-updater-tests
+## suite sources this file to drive publish_browser_to_global_dir).
+if was_executed "${BASH_SOURCE[0]}"; then
+  main "$@"
+fi
