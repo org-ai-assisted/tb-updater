@@ -220,9 +220,14 @@ tb_error_handler() {
 }
 
 ## Initialize so tb_error_handler can reference these even if the ERR trap
-## fires before they are assigned.
+## fires before they are assigned. The ':-' form preserves any value a
+## wrapper (update-mullvadbrowser / update-i2pbrowser) exported; tb_preparation
+## fills the real defaults on the normal path.
 output_opts=()
 progressbaridx=""
+tb_documentation_base_url_clearnet="${tb_documentation_base_url_clearnet:-}"
+tb_wiki="${tb_wiki:-}"
+TITLE="${TITLE:-}"
 
 trap "tb_error_handler" ERR
 
