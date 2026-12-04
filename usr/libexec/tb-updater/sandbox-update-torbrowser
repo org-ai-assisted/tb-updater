@@ -410,7 +410,8 @@ save_sbom_fragment() {
 }
 
 sandbox_update_torbrowser() {
-  local _ gui_enabled resume_enabled orig_wl_sock gui_ready sock_owner xhost_output
+  local _ gui_enabled resume_enabled orig_wl_sock gui_ready sock_owner xhost_output exit_code
+  exit_code=0
 
   log notice "Start."
 
@@ -615,15 +616,15 @@ sandbox_update_torbrowser() {
   if [ -d "${tb_updater_home}/${tb_install_folder_dot}/${tb_browser_name}" ] \
     && [ -d "${tb_updater_home}/.cache/${tb_install_folder}" ]; then
     log notice "Found browser installation in '${tb_updater_home}', moving to '${root_browser_dir}'."
-    mkdir --parents -- "${root_browser_dir}"
+    mkdir --parents -- "${root_browser_dir}" || exit_code=1
     shopt -s dotglob
     shopt -s nullglob
-    safe-rm --recursive --force -- "${root_browser_dir}"/*
+    safe-rm --recursive --force -- "${root_browser_dir}"/* || exit_code=1
     shopt -u dotglob
     shopt -u nullglob
-    cp --recursive -- "${tb_updater_home}/${tb_install_folder_dot}" "${root_browser_dir}/"
-    mkdir --parents -- "${root_browser_dir}/.cache"
-    cp --recursive -- "${tb_updater_home}/.cache/${tb_install_folder}" "${root_browser_dir}/.cache/"
+    cp --recursive -- "${tb_updater_home}/${tb_install_folder_dot}" "${root_browser_dir}/" || exit_code=1
+    mkdir --parents -- "${root_browser_dir}/.cache" || exit_code=1
+    cp --recursive -- "${tb_updater_home}/.cache/${tb_install_folder}" "${root_browser_dir}/.cache/" || exit_code=1
 
     ## By default, the browser's files will end up with restrictive
     ## permissions such as '0600' and '0700', preventing other users from
@@ -634,9 +635,9 @@ sandbox_update_torbrowser() {
     ## and all executables can be executed by the owning user. Do not open up
     ## write permissions to any user other than the owner, and make sure the
     ## system-wide location is owned by root to prevent tampering.
-    chown --recursive -- root:root "${root_browser_dir}"
-    chmod --recursive og+rX -- "${root_browser_dir}"
-    chmod --recursive u+rwX -- "${root_browser_dir}"
+    chown --recursive -- root:root "${root_browser_dir}" || exit_code=1
+    chmod --recursive og+rX -- "${root_browser_dir}" || exit_code=1
+    chmod --recursive u+rwX -- "${root_browser_dir}" || exit_code=1
 
     save_sbom_fragment
   fi
@@ -648,7 +649,7 @@ sandbox_update_torbrowser() {
   log notice "Cleaning up '${tb_updater_home}'."
 
   cleanup
-  exit_clean 0
+  exit_clean "${exit_code}"
 }
 
 sandbox_update_torbrowser "${@}"
