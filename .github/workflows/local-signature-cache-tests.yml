@@ -40,7 +40,7 @@ jobs:
       image: debian:trixie
     steps:
       - name: Install apt pre-reqs + genmkfile + helper-scripts
-        uses: org-ai-assisted/developer-meta-files/.github/actions/install-deps@master
+        uses: org-ai-assisted/developer-meta-files/.github/actions/install-deps@ai
         with:
           ## dctrl-tools provides grep-dctrl, which genmkfile uses to
           ## compute build dependencies from each package's
