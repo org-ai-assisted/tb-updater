@@ -74,9 +74,10 @@ tb_chroot_pre_exit() {
 
 download() {
    local in_chroot tool_item
-   local -a chroot_args tool_list
+   local -a chroot_args tool_list policy_args
    in_chroot='false'
    chroot_args=()
+   policy_args=()
    if ischroot --default-false ; then
       in_chroot='true'
       chroot_args=(--is-chroot)
@@ -89,6 +90,15 @@ download() {
    if [ "${anon_shared_inst_tb:-}" = "none" ]; then
       log notice "anon_shared_inst_tb is set to 'none', therefore not installing Tor Browser."
       return 0
+   fi
+
+   ## Forward the policy as an argument. update-torbrowser --postinst drops
+   ## privileges via 'setpriv --reset-env', which strips the environment but
+   ## keeps argv -- so 'closed' reaches the privilege-dropped download and
+   ## fails closed, rather than defaulting to 'open'. Unset -> no flag ->
+   ## update-torbrowser's own 'open' default.
+   if [ -n "${anon_shared_inst_tb:-}" ]; then
+      policy_args=(--install-policy "${anon_shared_inst_tb}")
    fi
 
    tool_list=(update-torbrowser update-mullvadbrowser)
@@ -116,7 +126,7 @@ download() {
          fi
       fi
 
-      if ! log_run notice "${tool_item}" "${chroot_args[@]}" --postinst; then
+      if ! log_run notice "${tool_item}" "${chroot_args[@]}" --postinst "${policy_args[@]}"; then
          if [ "${in_chroot}" = 'true' ] \
             && [ "${anon_shared_inst_tb:-}" = 'closed' ]; then
             log error "update-torbrowser failed! Running in chroot and anon_shared_inst_tb is 'closed', therefore failing closed."
