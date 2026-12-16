@@ -274,17 +274,16 @@ root_check() {
       log notice "Dropping privileges to account 'tb-updater' because using '--postinst' option."
       tb_sandbox_exit_code='0'
       /usr/libexec/tb-updater/sandbox-update-torbrowser "$@" || tb_sandbox_exit_code="$?"
-      ## Propagate the inner code VERBATIM. The privilege-dropped inner
-      ## update-torbrowser already applied the policy (fail-open -> 0,
-      ## fail-closed -> non-zero, malformed --install-policy -> hard 4).
-      ## Re-running it through tb_exit_function here would re-apply policy from
-      ## the OUTER environment -- which never parsed --install-policy (parse
-      ## runs after this) -- softening a flag-driven fail-closed or a usage
-      ## error back to 0. The postinst keeps its own fail-open (it aborts only
-      ## when anon_shared_inst_tb=closed), so an open build still tolerates a
-      ## genuine download failure.
-      trap "" ERR
-      exit "${tb_sandbox_exit_code}"
+      ## Enforce the policy from the OUTER environment. In the supported
+      ## postinst/chroot flow it carries the SAME anon_shared_inst_tb the
+      ## postinst forwards as --install-policy (env == flag; both fail-open
+      ## default to open), so this honors the effective policy -- including
+      ## fail-OPEN for a failure that happens before the inner even parses
+      ## (sandbox setup, pre-parse sanity), where the inner cannot. A manual run
+      ## whose env disagrees with the flag is out of scope: the postinst
+      ## validates and forwards closed|open only, and a /etc/torbrowser.d value
+      ## is sourced by the inner itself.
+      tb_exit_function "${tb_sandbox_exit_code}"
    fi
 
    log error "Do not run '${SCRIPTNAME}' as root (sudo)! Instead, '${SCRIPTNAME}' should be run as unprivileged account (non-root)."
@@ -308,10 +307,8 @@ qubes_template_check() {
    tb_sandbox_exit_code='0'
    log notice "Dropping privileges to account 'tb-updater' because running in a Qubes TemplateVM, ok."
    sudo /usr/libexec/tb-updater/sandbox-update-torbrowser "$@" || tb_sandbox_exit_code="$?"
-   ## Propagate the inner code verbatim; do not re-apply policy from the outer
-   ## environment (see root_check for the full rationale).
-   trap "" ERR
-   exit "${tb_sandbox_exit_code}"
+   ## Enforce the outer-environment policy (see root_check for the rationale).
+   tb_exit_function "${tb_sandbox_exit_code}"
 }
 
 sysmaint_check() {
