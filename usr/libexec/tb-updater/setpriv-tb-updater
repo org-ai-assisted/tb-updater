@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/bin/bash -e
 
 ## Copyright (C) 2026 - 2026 ENCRYPTED SUPPORT LLC <adrelanos@whonix.org>
 ## See the file COPYING for copying conditions.
@@ -36,8 +36,21 @@ main() {
    fi
 
    log notice "Executing under account tb-updater: '$*'"
-   setpriv --reuid "${tb_updater_uid}" --regid "${tb_updater_gid}" \
-     --init-groups --reset-env -- "$@"
+   ## Preserve the Tor Browser install policy across 'setpriv --reset-env'.
+   ## --reset-env strips anon_shared_inst_tb, so the inner update-torbrowser
+   ## would default to 'open' (fail open on download/verification failure)
+   ## even when the caller -- e.g. 'derivative-maker --tb closed' -- set
+   ## 'closed'. Re-pass just this one policy flag (not the whole stripped
+   ## environment) so 'closed' actually fails closed. Only when set: an unset
+   ## value keeps the historical default-open path byte-identical.
+   if [ -n "${anon_shared_inst_tb:-}" ]; then
+      setpriv --reuid "${tb_updater_uid}" --regid "${tb_updater_gid}" \
+        --init-groups --reset-env -- \
+        env "anon_shared_inst_tb=${anon_shared_inst_tb}" "$@"
+   else
+      setpriv --reuid "${tb_updater_uid}" --regid "${tb_updater_gid}" \
+        --init-groups --reset-env -- "$@"
+   fi
 }
 
 if was_executed "${BASH_SOURCE[0]}"; then
