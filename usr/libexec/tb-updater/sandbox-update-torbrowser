@@ -319,8 +319,11 @@ is_gui_enabled() {
         shift 2
         ;;
       --install-policy)
-        ## Consumes a value; skip both so its value is not mis-scanned as a
-        ## top-level option. Shift the value only if present (no shift 2 crash).
+        ## Best-effort, not a full parser: the postinst forwards only
+        ## '--install-policy closed|open' and tb_parse_cmd_options is the
+        ## authoritative validator. Skip the flag and its value so a well-formed
+        ## value is not mis-scanned as a top-level option here. Shift the value
+        ## only if present (no shift 2 crash).
         shift
         if [ -n "${1:-}" ]; then
           shift
@@ -350,8 +353,11 @@ is_resume_enabled() {
         return
         ;;
       --install-policy)
-        ## Consumes a value; skip both so its value is not mis-scanned as a
-        ## top-level option. Shift the value only if present (no shift 2 crash).
+        ## Best-effort, not a full parser: the postinst forwards only
+        ## '--install-policy closed|open' and tb_parse_cmd_options is the
+        ## authoritative validator. Skip the flag and its value so a well-formed
+        ## value is not mis-scanned as a top-level option here. Shift the value
+        ## only if present (no shift 2 crash).
         shift
         if [ -n "${1:-}" ]; then
           shift
