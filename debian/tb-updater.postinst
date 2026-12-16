@@ -82,6 +82,15 @@ download() {
       chroot_args=(--is-chroot)
    fi
 
+   ## Three Tor Browser install policies (same as derivative-maker '--tb'):
+   ##   closed - install; fail closed if the download/verification fails.
+   ##   open   - install; fail open (warn, continue) if it fails.
+   ##   none   - do not install Tor Browser at all.
+   if [ "${anon_shared_inst_tb:-}" = "none" ]; then
+      log notice "anon_shared_inst_tb is set to 'none', therefore not installing Tor Browser."
+      return 0
+   fi
+
    tool_list=(update-torbrowser update-mullvadbrowser)
 
    for tool_item in "${tool_list[@]}" ; do
