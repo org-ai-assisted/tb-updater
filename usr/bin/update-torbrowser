@@ -2596,15 +2596,6 @@ main_function() {
    tb_run_function tb_sanity_tests
    tb_run_function tb_config_folder_parser
    tb_run_function tb_parse_cmd_options "$@"
-   ## Tor Browser install policy 'none' (derivative-maker '--tb none' /
-   ## anon_shared_inst_tb=none): do not install at all. Honored here, not only
-   ## in tb-updater.postinst, so 'none' set via /etc/torbrowser.d/*.conf (which
-   ## the postinst does not source) or a direct update-torbrowser invocation
-   ## also skips cleanly instead of downloading.
-   if [ "${anon_shared_inst_tb:-}" = "none" ]; then
-      log notice "anon_shared_inst_tb is set to 'none', therefore not installing Tor Browser."
-      tb_exit_function 0
-   fi
    tb_run_function tb_preparation
    tb_run_function tb_stdin
    tb_run_function tb_qubes_dvm_template
