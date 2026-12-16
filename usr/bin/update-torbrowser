@@ -136,7 +136,7 @@ Options:
   --no-install         Download only; do not install.
   --is-chroot          Running inside chroot.
   --postinst           Post-install mode (used by packaging); may drop privileges.
-  --install-policy P   Install policy: closed | open | none (default: open).
+  --install-policy P   Download-failure policy: closed | open (default: open).
 
 Notes:
   - For details, see: man update-torbrowser
@@ -465,20 +465,24 @@ tb_parse_cmd_options() {
                shift
                ;;
            --install-policy)
-               ## Install policy closed|open|none (same vocabulary as
-               ## derivative-maker '--tb' / anon_shared_inst_tb). Passed as an
-               ## argument so it survives 'setpriv --reset-env' in the
-               ## --postinst privilege drop, where the environment does not --
-               ## otherwise 'closed' silently defaults to 'open' and fails open.
-               ## Parsed after tb_config_folder_parser and before the fail-open
-               ## default, so an explicit flag wins over conf.d and the default.
+               ## Download-failure policy closed|open, carried as an ARGUMENT so
+               ## it survives 'setpriv --reset-env' in the --postinst privilege
+               ## drop (the environment does not) -- otherwise 'closed' defaults
+               ## to 'open' and fails open. Parsed after tb_config_folder_parser
+               ## and before the fail-open default, so it wins over conf.d and
+               ## the default. 'none' (do not install at all) is NOT a value
+               ## here: that decision is made before the updater runs (the
+               ## postinst returns early), so update-torbrowser only ever sees
+               ## the fail mode. A malformed value is a usage error -> exit hard,
+               ## NEVER via tb_exit_function, which would fail OPEN under an
+               ## 'open' policy and silently mask the broken invocation.
                case "${2:-}" in
-                  closed|open|none)
+                  closed|open)
                      export anon_shared_inst_tb="$2"
                      ;;
                   *)
-                     log error "--install-policy requires one of: closed, open, none (got '${2:-}')."
-                     tb_exit_function 4
+                     log error "--install-policy requires 'closed' or 'open' (got '${2:-}')."
+                     exit 4
                      ;;
                esac
                shift 2

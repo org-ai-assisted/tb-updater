@@ -318,6 +318,14 @@ is_gui_enabled() {
         fi
         shift 2
         ;;
+      --install-policy)
+        ## Consumes a value; skip both so its value is not mis-scanned as a
+        ## top-level option. Shift the value only if present (no shift 2 crash).
+        shift
+        if [ -n "${1:-}" ]; then
+          shift
+        fi
+        ;;
       --)
         break
         ;;
@@ -340,6 +348,14 @@ is_resume_enabled() {
       --resume)
         printf '%s\n' 'true'
         return
+        ;;
+      --install-policy)
+        ## Consumes a value; skip both so its value is not mis-scanned as a
+        ## top-level option. Shift the value only if present (no shift 2 crash).
+        shift
+        if [ -n "${1:-}" ]; then
+          shift
+        fi
         ;;
       --)
         break
