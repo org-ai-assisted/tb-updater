@@ -24,10 +24,6 @@ true "
 #####################################################################
 "
 
-create_tb_updater_user_account() {
-   adduser --home /var/lib/tb-updater/work --quiet --system --group tb-updater || true
-}
-
 tb_resolv_conf_debugging() {
    log notice "tb_resolv_conf_debugging: start"
 
@@ -92,14 +88,18 @@ download() {
       return 0
    fi
 
-   ## Forward the policy as an argument. update-torbrowser --postinst drops
+   ## Forward the fail mode as an argument. update-torbrowser --postinst drops
    ## privileges via 'setpriv --reset-env', which strips the environment but
-   ## keeps argv -- so 'closed' reaches the privilege-dropped download and
-   ## fails closed, rather than defaulting to 'open'. Unset -> no flag ->
-   ## update-torbrowser's own 'open' default.
-   if [ -n "${anon_shared_inst_tb:-}" ]; then
-      policy_args=(--install-policy "${anon_shared_inst_tb}")
-   fi
+   ## keeps argv -- so 'closed' reaches the privilege-dropped download and fails
+   ## closed, rather than defaulting to 'open'. Forward ONLY the known values:
+   ## anything else (a typo, or a stray value that looks like a flag) is not
+   ## passed through, so it cannot be misread as an option downstream; the
+   ## updater then applies its own 'open' default. 'none' already returned.
+   case "${anon_shared_inst_tb:-}" in
+      closed|open)
+         policy_args=(--install-policy "${anon_shared_inst_tb}")
+         ;;
+   esac
 
    tool_list=(update-torbrowser update-mullvadbrowser)
 
@@ -148,7 +148,8 @@ true "tb_disable_anon_ws_dns_conf: ${tb_disable_anon_ws_dns_conf:-}"
 
 case "${1:-}" in
    configure)
-      create_tb_updater_user_account
+      ## The tb-updater account is created in the preinst (before privleapd
+      ## validates the persistent-users carve-out at its configure).
       download
       ## Weave the tb-home-exec pam profile into the session stack.
       pam-auth-update --package
