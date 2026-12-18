@@ -807,8 +807,8 @@ main() {
     exit 1
   fi
 
-  ## No /run/user/0 provisioning needed: lockfile.sh self-locks under the root-owned
-  ## /run/flocker/<uid>, which it creates on demand when run by root (as here) before
+  ## No external provisioning needed: lockfile.sh creates /run/user/0 on demand when
+  ## run by root (as here) and self-locks under its flocker-temp-folder, even before
   ## any user session exists (image build / package configuration).
   # shellcheck source=../../../../helper-scripts/usr/libexec/helper-scripts/lockfile.sh
   source "${HELPER_SCRIPTS_PATH:-}"/usr/libexec/helper-scripts/lockfile.sh
