@@ -9,9 +9,14 @@ ConditionPathExists=!/run/qubes/this-is-templatevm
 ConditionPathExists=!/run/tb-updater-dispvm.done
 
 DefaultDependencies=no
-## After=remount-secure.service (below), but remount-secure is After=sysinit.target, so
-## Before=sysinit.target would form an ordering cycle (dropping this unit); anchor in the
-## post-secure-remount window instead. https://github.com/Kicksecure/tb-updater/issues/43
+## Must run After=remount-secure.service (below) yet before any untrusted/user process.
+## remount-secure is After=sysinit.target, so Before=sysinit.target would form an ordering
+## cycle (systemd then drops this unit); anchor at sysinit-post.target instead -- the
+## security-misc post-remount sync point, itself ordered Before=basic.target.
+## Assumes the supported platform: security-misc-shared present + enabled, so sysinit-post.target
+## is in the boot transaction. A config without it (no security-misc-shared, or sysinit-post
+## masked) is unsupported; there the pre-untrusted-process ordering is not guaranteed.
+## https://github.com/Kicksecure/tb-updater/issues/43
 Before=sysinit-post.target
 Requires=local-fs.target
 After=local-fs.target
