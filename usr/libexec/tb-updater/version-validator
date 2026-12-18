@@ -32,6 +32,15 @@ set_stripped_tbb_version() {
    tbb_version_stripped="$(sanitize-string -- 20 "${tbb_version_raw}")"
 }
 
+## Single source of truth for "does this look like a Tor Browser version":
+## dotted [0-9a-z] groups with an optional -arm64/-armhf suffix (e.g. 14.0.2,
+## 14.0a9, 13.0.9-arm64; rejects 14.5:8, 1.2..3, UNKNOWN, none). Used for BOTH
+## the remote-feed version and update-torbrowser's --reset (hard reset) path's
+## previously-downloaded version, so the two checks cannot drift apart.
+tb_version_looks_valid() {
+   [[ "${1:-}" =~ ^([0-9a-z]+\.)+[0-9a-z]+(-arm64|-armhf)?$ ]]
+}
+
 hexdump_file() {
    local hex_dumped
    printf '%s\n' "hexdump:"
@@ -170,7 +179,7 @@ tbbversion() {
          ## Regex-validate version to be absolutely sure it's valid.
          ## Should match versions like 14.0.2, 14.0a9, and 13.0.9-arm64, but
          ## reject malformed versions like 14.5:8 or 1.2..3.
-         if ! [[ "${parsed_version}" =~ ^([0-9a-z]+\.)+[0-9a-z]+(-arm64|-armhf)?$ ]]; then
+         if ! tb_version_looks_valid "${parsed_version}"; then
             set_stripped_tbb_version "UNKNOWN"
             tbb_recommended_versions_error="Rejected invalid RecommendedTBBVersions versions file. \
 (version-parser output does not look like a valid version number.)"

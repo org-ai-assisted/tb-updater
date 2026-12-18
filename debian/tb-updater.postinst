@@ -10,9 +10,12 @@ source /usr/libexec/helper-scripts/pre.bsh
 source /usr/libexec/helper-scripts/log_run_die.sh
 log_level='debug'
 
-## style-ok: no-strict - Debian maintainer script.
-
 set -o errexit
+set -o nounset
+set -o pipefail
+set -o errtrace
+shopt -s inherit_errexit
+shopt -s shift_verbose
 export LC_ALL=C
 
 true "
@@ -20,10 +23,6 @@ true "
 ## INFO: BEGIN: ${DPKG_MAINTSCRIPT_PACKAGE:-} ${DPKG_MAINTSCRIPT_NAME:-} $*
 #####################################################################
 "
-
-create_tb_updater_user_account() {
-   adduser --home /var/lib/tb-updater/work --quiet --system --group tb-updater || true
-}
 
 tb_resolv_conf_debugging() {
    log notice "tb_resolv_conf_debugging: start"
@@ -71,13 +70,36 @@ tb_chroot_pre_exit() {
 
 download() {
    local in_chroot tool_item
-   local -a chroot_args tool_list
+   local -a chroot_args tool_list policy_args
    in_chroot='false'
    chroot_args=()
+   policy_args=()
    if ischroot --default-false ; then
       in_chroot='true'
       chroot_args=(--is-chroot)
    fi
+
+   ## Three Tor Browser install policies (same as derivative-maker '--tb'):
+   ##   closed - install; fail closed if the download/verification fails.
+   ##   open   - install; fail open (warn, continue) if it fails.
+   ##   none   - do not install Tor Browser at all.
+   if [ "${anon_shared_inst_tb:-}" = "none" ]; then
+      log notice "anon_shared_inst_tb is set to 'none', therefore not installing Tor Browser."
+      return 0
+   fi
+
+   ## Forward the fail mode as an argument. update-torbrowser --postinst drops
+   ## privileges via 'setpriv --reset-env', which strips the environment but
+   ## keeps argv -- so 'closed' reaches the privilege-dropped download and fails
+   ## closed, rather than defaulting to 'open'. Forward ONLY the known values:
+   ## anything else (a typo, or a stray value that looks like a flag) is not
+   ## passed through, so it cannot be misread as an option downstream; the
+   ## updater then applies its own 'open' default. 'none' already returned.
+   case "${anon_shared_inst_tb:-}" in
+      closed|open)
+         policy_args=(--install-policy "${anon_shared_inst_tb}")
+         ;;
+   esac
 
    tool_list=(update-torbrowser update-mullvadbrowser)
 
@@ -104,7 +126,7 @@ download() {
          fi
       fi
 
-      if ! log_run notice "${tool_item}" "${chroot_args[@]}" --postinst; then
+      if ! log_run notice "${tool_item}" "${chroot_args[@]}" --postinst "${policy_args[@]}"; then
          if [ "${in_chroot}" = 'true' ] \
             && [ "${anon_shared_inst_tb:-}" = 'closed' ]; then
             log error "update-torbrowser failed! Running in chroot and anon_shared_inst_tb is 'closed', therefore failing closed."
@@ -126,8 +148,11 @@ true "tb_disable_anon_ws_dns_conf: ${tb_disable_anon_ws_dns_conf:-}"
 
 case "${1:-}" in
    configure)
-      create_tb_updater_user_account
+      ## The tb-updater account is created in the preinst (before privleapd
+      ## validates the persistent-users carve-out at its configure).
       download
+      ## Weave the tb-home-exec pam profile into the session stack.
+      pam-auth-update --package
    ;;
 
    abort-upgrade|abort-remove|abort-deconfigure|triggered)
