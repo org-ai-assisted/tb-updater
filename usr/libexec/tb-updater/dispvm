@@ -97,7 +97,8 @@ main() {
    touch -- "${done_flag_file}"
 
    ## Early symlink check. Vulnerable to TOCTOU but this is not a problem
-   ## because this script is run before sysinit.target comes up.
+   ## because this script runs in early boot, before any user or untrusted
+   ## process (ordered after remount-secure, before sysinit-post.target).
    tb_remount_exec_refuse_symlinks \
       "${home_base_dir}/${user_name}/.tb" \
       "${home_base_dir}/${user_name}/.cache" \

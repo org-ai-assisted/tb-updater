@@ -9,7 +9,10 @@ ConditionPathExists=!/run/qubes/this-is-templatevm
 ConditionPathExists=!/run/tb-updater-dispvm.done
 
 DefaultDependencies=no
-Before=sysinit.target
+## After=remount-secure.service (below), but remount-secure is After=sysinit.target, so
+## Before=sysinit.target would form an ordering cycle (dropping this unit); anchor in the
+## post-secure-remount window instead. https://github.com/Kicksecure/tb-updater/issues/43
+Before=sysinit-post.target
 Requires=local-fs.target
 After=local-fs.target
 
