@@ -444,6 +444,9 @@ recover_interrupted_publish() {
       log error "Cannot restore '${root_browser_dir}', keeping its recovery copies."
       return 1
     fi
+    ## The restored tree can be the new version.
+    save_sbom_fragment \
+      || log warn "SBOM fragment update failed after restoring '${root_browser_dir}'."
   fi
   safe-rm --recursive --force -- "${root_browser_dir}.tmp" "${root_browser_dir}.old"
 }
