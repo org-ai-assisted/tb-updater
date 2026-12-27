@@ -134,6 +134,7 @@ download() {
          if [ "${in_chroot}" = 'true' ] \
             && [ "${anon_shared_inst_tb:-}" = 'closed' ]; then
             log error "update-torbrowser failed! Running in chroot and anon_shared_inst_tb is 'closed', therefore failing closed."
+            tb_chroot_pre_exit
             exit 1
          else
             log warn 'update-torbrowser-failed. Consider running update-torbrowser manually.'
