@@ -219,12 +219,11 @@ purge_stash() {
 cleanup() {
   local xhost_output cgroup_empty_str cgroup_drained poll_count
 
-  ## Remove a half-built publish staging tree if a build step aborted mid-way.
-  ## The live '${root_browser_dir}' is never touched before the atomic swap, so
-  ## this only discards an incomplete copy, never the previous good install.
+  ## The run ended during a publish: put a browser back if the swap was
+  ## interrupted, and discard an incomplete copy.
   if [ -n "${tb_publish_staging_dir}" ]; then
-    safe-rm --recursive --force -- "${tb_publish_staging_dir}" \
-      || log warn "Cannot remove publish staging dir '${tb_publish_staging_dir}'!"
+    recover_interrupted_publish \
+      || log warn "Cannot clean up the interrupted publish of '${root_browser_dir}'!"
   fi
 
   if [ -n "${tb_updater_cgroup}" ] && validate_uuid "${tb_updater_cgroup_name}"; then
@@ -423,20 +422,27 @@ save_sbom_fragment() {
   return 0
 }
 
-## Recover from a crash during the atomic swap in publish_browser_to_global_dir.
-## The swap retires the previous tree to '<dir>.old' and moves the freshly built
-## tree from '<dir>.tmp' into place with two renames; a kill between them can leave
-## '${root_browser_dir}' absent with the good tree still in '.tmp' (fully built) or
-## '.old' (previous). Restore the best available, then discard any stale
-## staging/backup trees. A build that aborted BEFORE the swap leaves
-## '${root_browser_dir}' present and only a partial '.tmp'; the existence guard
-## keeps that partial from being pulled in.
+## Recover from an interruption of the atomic swap in
+## publish_browser_to_global_dir. The swap moves the previous tree to '<dir>.old'
+## and then the new tree from '<dir>.tmp' into place, so an interruption between
+## the two leaves no live tree. '.tmp' is known to be complete only if '.old'
+## exists; without it, '.tmp' can be a partial copy and is discarded.
+## tb-updater.postinst creates an empty live directory before each run, so an
+## empty directory counts as absent.
 recover_interrupted_publish() {
-  if [ ! -e "${root_browser_dir}" ]; then
-    if [ -d "${root_browser_dir}.tmp" ]; then
-      mv -- "${root_browser_dir}.tmp" "${root_browser_dir}"
-    elif [ -d "${root_browser_dir}.old" ]; then
-      mv -- "${root_browser_dir}.old" "${root_browser_dir}"
+  local tree
+  if [ -d "${root_browser_dir}.old" ]; then
+    ## Removes only an empty directory.
+    rmdir -- "${root_browser_dir}" 2>/dev/null || true
+    for tree in "${root_browser_dir}.tmp" "${root_browser_dir}.old"; do
+      if [ ! -e "${root_browser_dir}" ] && [ -d "${tree}" ]; then
+        mv --no-target-directory -- "${tree}" "${root_browser_dir}" \
+          || log warn "Cannot move '${tree}' to '${root_browser_dir}'!"
+      fi
+    done
+    if [ ! -e "${root_browser_dir}" ]; then
+      log error "Cannot restore '${root_browser_dir}', keeping its recovery copies."
+      return 1
     fi
   fi
   safe-rm --recursive --force -- "${root_browser_dir}.tmp" "${root_browser_dir}.old"
