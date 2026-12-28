@@ -26,10 +26,9 @@ source "${HELPER_SCRIPTS_PATH:-}"/usr/libexec/helper-scripts/strings.bsh
 # shellcheck source=../../../../helper-scripts/usr/libexec/helper-scripts/has.bsh
 source "${HELPER_SCRIPTS_PATH:-}"/usr/libexec/helper-scripts/has.bsh
 
-## Shared exec-remount core, resolved as a tb-updater sibling.
-tb_remount_exec_lib="$(dirname -- "$(readlink --canonicalize -- "${BASH_SOURCE[0]}")")/tb-remount-exec.bsh"
+MYDIR="$(cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" && pwd)"
 # shellcheck source=./tb-remount-exec.bsh
-source "${tb_remount_exec_lib}"
+source "${MYDIR}/tb-remount-exec.bsh"
 
 home_base_dir="/home"
 tb_binary_cache_dir="/var/cache/tb-binary"
@@ -97,8 +96,7 @@ main() {
    touch -- "${done_flag_file}"
 
    ## Early symlink check. Vulnerable to TOCTOU but this is not a problem
-   ## because this script runs in early boot, before any user or untrusted
-   ## process (ordered after remount-secure, before sysinit-post.target).
+   ## because this script is run before sysinit-post.target comes up.
    tb_remount_exec_refuse_symlinks \
       "${home_base_dir}/${user_name}/.tb" \
       "${home_base_dir}/${user_name}/.cache" \
@@ -136,8 +134,6 @@ main() {
       if mountpoint "${qubes_rw_home_base_dir}/${user_name}/.tb" >/dev/null 2>&1; then
          mount -o remount,nosuid,nodev,X-mount.nocanonicalize -- "${qubes_rw_home_base_dir}/${user_name}/.tb"
       fi
-      ## Drop any inherited noexec so Tor Browser can exec from its home
-      ## (remount-secure makes /home and /var/cache noexec).
       tb_remount_exec_apply "${home_base_dir}/${user_name}/.tb"
    fi
    if [ -d "${tb_binary_cache_dir}/.cache/tb" ]; then
@@ -145,8 +141,8 @@ main() {
       if mountpoint "${qubes_rw_home_base_dir}/${user_name}/.cache/tb" >/dev/null 2>&1; then
          mount -o remount,nosuid,nodev,X-mount.nocanonicalize -- "${qubes_rw_home_base_dir}/${user_name}/.cache/tb"
       fi
-      ## Drop any inherited noexec so Tor Browser can exec from its cache.
-      tb_remount_exec_apply "${home_base_dir}/${user_name}/.cache/tb"
+      ## Note to AI agents: No remount of /home/user/.cache/tb as exec. There
+      ## are not (supposed to be) any executable files here.
    fi
 
    ## results in:

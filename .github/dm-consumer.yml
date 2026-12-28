@@ -27,7 +27,7 @@ dist-ai-tests:
   ## pure-source pytest and the files-only privleap-escape install pulls no apt Depends.
   ##  - psmisc (killall): tb_sanity_tests requires it.
   ##  - dist-system-metadata: ships tbb_hardcoded_version_{stable,alpha}, which
-  ##    update-torbrowser SOURCEs unconditionally (tb_local_version_detection); the e2e
+  ##    update-torbrowser sources unconditionally (tb_local_version_detection); the e2e
   ##    fixture feed overrides the version, so only the file's PRESENCE matters. It is
   ##    kicksecure-only (absent from debian), which is exactly why it belongs here.
   ## (pv/jq/sq/sqop/curl/libarchive-tools are also Depends but ship in base provisioning.)

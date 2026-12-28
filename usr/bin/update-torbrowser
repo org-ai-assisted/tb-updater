@@ -136,7 +136,7 @@ Options:
   --no-install         Download only; do not install.
   --is-chroot          Running inside chroot.
   --postinst           Post-install mode (used by packaging); may drop privileges.
-  --install-policy P   Download-failure policy: closed | open (default: open).
+  --fail-mode MODE     Install failure mode: closed | open (default: open).
 
 Notes:
   - For details, see: man update-torbrowser
@@ -224,15 +224,14 @@ tb_error_handler() {
 }
 
 ## Initialize so tb_error_handler can reference these even if the ERR trap
-## fires before they are assigned. The ':-' form preserves any value a
-## wrapper (update-mullvadbrowser / update-i2pbrowser) exported; tb_preparation
-## fills the real defaults on the normal path.
+## fires before they are assigned.
 output_opts=()
 progressbaridx=""
-tb_documentation_base_url_clearnet="${tb_documentation_base_url_clearnet:-}"
-tb_wiki="${tb_wiki:-}"
-TITLE="${TITLE:-}"
-IDENTIFIER="${IDENTIFIER:-torbrowser-downloader}"
+default_if_empty tb_documentation_base_url_clearnet ""
+default_if_empty tb_wiki ""
+default_if_empty TITLE ""
+default_if_empty IDENTIFIER "torbrowser-downloader"
+default_if_empty QUBES_TEMPLATE_MARKER "/run/qubes/this-is-templatevm"
 
 trap "tb_error_handler" ERR
 
@@ -277,15 +276,6 @@ root_check() {
       log notice "Dropping privileges to account 'tb-updater' because using '--postinst' option."
       tb_sandbox_exit_code='0'
       /usr/libexec/tb-updater/sandbox-update-torbrowser "$@" || tb_sandbox_exit_code="$?"
-      ## Enforce the policy from the OUTER environment. In the supported
-      ## postinst/chroot flow it carries the SAME anon_shared_inst_tb the
-      ## postinst forwards as --install-policy (env == flag; both fail-open
-      ## default to open), so this honors the effective policy -- including
-      ## fail-OPEN for a failure that happens before the inner even parses
-      ## (sandbox setup, pre-parse sanity), where the inner cannot. A manual run
-      ## whose env disagrees with the flag is out of scope: the postinst
-      ## validates and forwards closed|open only, and a /etc/torbrowser.d value
-      ## is sourced by the inner itself.
       tb_exit_function "${tb_sandbox_exit_code}"
    fi
 
@@ -295,7 +285,7 @@ root_check() {
 
 qubes_template_check() {
    local tb_sandbox_exit_code
-   if ! [ -f "${QUBES_TEMPLATE_MARKER:-/run/qubes/this-is-templatevm}" ]; then
+   if ! [ -f "${QUBES_TEMPLATE_MARKER}" ]; then
       log notice "Not running in a Qubes TemplateVM, ok."
       return 0
    fi
@@ -310,7 +300,6 @@ qubes_template_check() {
    tb_sandbox_exit_code='0'
    log notice "Dropping privileges to account 'tb-updater' because running in a Qubes TemplateVM, ok."
    sudo /usr/libexec/tb-updater/sandbox-update-torbrowser "$@" || tb_sandbox_exit_code="$?"
-   ## Enforce the outer-environment policy (see root_check for the rationale).
    tb_exit_function "${tb_sandbox_exit_code}"
 }
 
@@ -477,24 +466,13 @@ tb_parse_cmd_options() {
                is_chroot="true"
                shift
                ;;
-           --install-policy)
-               ## Download-failure policy closed|open, carried as an ARGUMENT so
-               ## it survives 'setpriv --reset-env' in the --postinst privilege
-               ## drop (the environment does not) -- otherwise 'closed' defaults
-               ## to 'open' and fails open. Parsed after tb_config_folder_parser
-               ## and before the fail-open default, so it wins over conf.d and
-               ## the default. 'none' (do not install at all) is NOT a value
-               ## here: that decision is made before the updater runs (the
-               ## postinst returns early), so update-torbrowser only ever sees
-               ## the fail mode. A malformed value is a usage error -> exit hard,
-               ## NEVER via tb_exit_function, which would fail OPEN under an
-               ## 'open' policy and silently mask the broken invocation.
+           --fail-mode)
                case "${2:-}" in
                   closed|open)
                      export anon_shared_inst_tb="$2"
                      ;;
                   *)
-                     log error "--install-policy requires 'closed' or 'open' (got '${2:-}')."
+                     log error "--fail-mode requires 'closed' or 'open' (got '${2:-}')."
                      exit 4
                      ;;
                esac
@@ -1563,13 +1541,8 @@ y/n?"
 tb_version_processing() {
    if [ "${tb_hard_reset:-}" == "true" ]; then
       tbb_version_stripped="${tbb_version_previous_downloaded_version_stripped}"
-      ## --reset reuses the previously-downloaded version (from a local state
-      ## file) instead of the regex-validated remote one. Re-validate it with
-      ## the SAME check the remote feed gets, so a corrupted/garbage local state
-      ## value cannot flow unvalidated into the download filenames and paths
-      ## built below.
       if ! tb_version_looks_valid "${tbb_version_stripped}"; then
-         log error "in function tb_version_processing: previously-downloaded version '${tbb_version_stripped}' is not a valid version number; refusing --reset."
+         log error "in function tb_version_processing: previously downloaded version '${tbb_version_stripped}' is not a valid version number, refusing --reset."
          tb_exit_function 19
       fi
    fi
@@ -2437,9 +2410,9 @@ tb_sbom_fragment_write() {
    local fragment_file fragment_tmp sbom_hash sbom_purl sbom_hashes_json field
    fragment_file="${tb_cache_folder}/sbom-fragment.json"
 
-   ## Remove any previous fragment first, so a failed write below cannot leave a
-   ## stale earlier-version fragment in the cache for save_sbom_fragment to
-   ## publish as the current version's SBOM. Removal failure only warns.
+   ## Remove any previous fragment first, so a failed write below cannot leave
+   ## an earlier fragment in the cache for save_sbom_fragment to publish as the
+   ## current version's SBOM.
    safe-rm --force -- "${fragment_file}" \
       || log warn "Cannot remove stale SBOM fragment '${fragment_file}'."
 
@@ -2491,11 +2464,15 @@ tb_sbom_fragment_write() {
    fi
 
    fragment_tmp="$(mktemp -- "${tb_cache_folder}/sbom-fragment.json.XXXXXX")" || return 1
+   ## Note to AI agents: Using tb_browser_name for the name field, not
+   ## tb_title. CycloneDX expects a "shortened, single name of the component"
+   ## here and gives "tomcat-catalina" as an example. "tor-browser" is the
+   ## default value of tb_browser_name and matches that pattern.
    if ! cat > "${fragment_tmp}" <<EOF
 {
   "type": "application",
   "bom-ref": "${tb_browser_name}@${tbb_version_stripped}",
-  "name": "${tb_title}",
+  "name": "${tb_browser_name}",
   "version": "${tbb_version_stripped}",
   "supplier": {
     "name": "${tb_sbom_supplier}",
