@@ -232,6 +232,7 @@ default_if_empty tb_wiki ""
 default_if_empty TITLE ""
 default_if_empty IDENTIFIER "torbrowser-downloader"
 default_if_empty QUBES_TEMPLATE_MARKER "/run/qubes/this-is-templatevm"
+default_if_empty SYSTEMD_BOOTED_MARKER "/run/systemd/system"
 
 trap "tb_error_handler" ERR
 
@@ -1090,6 +1091,54 @@ tb_create_folders() {
    export TEMP_DIR
    safe-rm --recursive --force -- "${TEMP_DIR}"
    mkdir --parents -- "${TEMP_DIR}"
+}
+
+## Informational only. The browser runs from the home folder and is refused at
+## start by 'torbrowser' if that folder is mounted noexec.
+tb_home_exec_info() {
+   local probe_path mount_options
+
+   ## Image build: remount-secure has not run. The mount options there say
+   ## nothing about the booted system.
+   ## Not using 'ischroot', because it also reports a chroot for a session with
+   ## its own mount namespace (pam_namespace).
+   if [ ! -d "${SYSTEMD_BOOTED_MARKER}" ]; then
+      true "INFO: Skipping ${FUNCNAME[0]}, because not booted with systemd."
+      return 0
+   fi
+
+   probe_path="${tb_home_folder}"
+   if [ "${who_ami}" = 'tb-updater' ]; then
+      ## The browser gets stored outside of the home folder, but it is later
+      ## started from there.
+      probe_path='/home'
+   fi
+
+   if ! mount_options="$(findmnt --noheadings --output OPTIONS --target "${probe_path}")" ; then
+      log notice "Home folder exec: unknown. Could not read the mount options of '${probe_path}'."
+      return 0
+   fi
+
+   if [[ ",${mount_options}," = *",noexec,"* ]]; then
+      log notice "Home folder exec: disabled (noexec). ${tb_title} can be installed, but will not start.
+${tb_title} runs from the home folder, so it needs exec there.
+To enable:
+1. Open System Maintenance Panel.
+   - Non-Qubes: Boot into the SYSMAINT session. The panel starts automatically.
+   - Qubes: In the Template, run: sysmaint-panel
+2. Open 'Mount Security Options' and select a setting that does not enable 'noexec' on /home.
+   Or on the command line: sudo remount-secure --set-level 2
+3. Restart.
+   - Non-Qubes: Reboot into the USER session.
+   - Qubes: Shut down the Template, then restart the App Qube.
+How: https://www.kicksecure.com/wiki/Noexec
+Why: https://www.whonix.org/wiki/Tor_Browser#Noexec"
+      return 0
+   fi
+
+   log notice "Home folder exec: enabled. ${tb_title} needs this to start.
+To disable (${tb_title} will then no longer start): https://www.kicksecure.com/wiki/Noexec
+Why: https://www.whonix.org/wiki/Tor_Browser#Noexec"
 }
 
 tb_connectivity_checks_interfaces() {
@@ -2613,6 +2662,7 @@ main_function() {
    tb_run_function tb_stdin
    tb_run_function tb_qubes_dvm_template
    tb_run_function tb_create_folders
+   tb_run_function tb_home_exec_info
    tb_run_function tb_local_version_detection
 
    if [ "${tb_hard_reset:-}" == "true" ]; then
