@@ -75,7 +75,7 @@ download() {
    in_chroot='false'
    chroot_args=()
    mode_args=()
-   if ischroot --default-false ; then
+   if systemd-detect-virt --chroot --quiet ; then
       in_chroot='true'
       chroot_args=(--is-chroot)
    fi

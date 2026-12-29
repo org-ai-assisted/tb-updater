@@ -45,7 +45,7 @@ main() {
    ## The sysmaint session is not supposed to run Tor Browser.
    user_name="user"
 
-   if ischroot --default-false ; then
+   if systemd-detect-virt --chroot --quiet ; then
       exit 0
    fi
 
