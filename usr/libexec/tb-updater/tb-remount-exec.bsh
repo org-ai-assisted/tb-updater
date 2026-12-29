@@ -18,15 +18,6 @@ tb_remount_exec_refuse_symlinks() {
   return 0
 }
 
-tb_remount_exec_create_dirs_as_id() {
-  local owner="$1" group="$2"
-  shift 2
-  local dir
-  for dir in "$@"; do
-    setpriv --reuid "${owner}" --regid "${group}" --init-groups -- mkdir --parents -- "${dir}" || true
-  done
-}
-
 tb_remount_exec_apply() {
   local dir="$1" mount_options
   mount_options="$(findmnt --noheadings --output OPTIONS --target "${dir}" 2>/dev/null || true)"

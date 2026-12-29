@@ -145,7 +145,6 @@ case "${1:-}" in
    configure)
       create_tb_updater_user_account
       download
-      pam-auth-update --package
    ;;
 
    abort-upgrade|abort-remove|abort-deconfigure|triggered)
