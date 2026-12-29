@@ -1096,7 +1096,7 @@ tb_create_folders() {
 ## Informational only. The browser runs from the home folder and is refused at
 ## start by 'torbrowser' if that folder is mounted noexec.
 tb_home_exec_info() {
-   local probe_path mount_options consequence
+   local probe_path mount_options
 
    ## Image build: remount-secure has not run. The mount options there say
    ## nothing about the booted system.
@@ -1107,16 +1107,10 @@ tb_home_exec_info() {
    fi
 
    probe_path="${tb_home_folder}"
-   consequence="${tb_title} can be installed, but will not start."
    if [ "${who_ami}" = 'tb-updater' ]; then
       ## The browser gets stored outside of the home folder, but it is later
       ## started from there.
       probe_path='/home'
-      consequence="${tb_title} will not start in App Qubes."
-      if [ "${tb_install_folder_dot}" = '.tb' ]; then
-         ## 'dispvm' mounts only this folder of a Disposable exec.
-         consequence+=" It will still start in Disposables."
-      fi
    fi
 
    if ! mount_options="$(findmnt --noheadings --output OPTIONS --target "${probe_path}")" ; then
@@ -1125,7 +1119,7 @@ tb_home_exec_info() {
    fi
 
    if [[ ",${mount_options}," = *",noexec,"* ]]; then
-      log notice "Home folder exec: disabled (noexec). ${consequence}
+      log notice "Home folder exec: disabled (noexec). ${tb_title} can be installed, but will not start.
 ${tb_title} runs from the home folder, so it needs exec there.
 To enable:
 1. Open System Maintenance Panel.

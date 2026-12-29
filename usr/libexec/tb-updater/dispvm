@@ -134,7 +134,14 @@ main() {
       if mountpoint "${qubes_rw_home_base_dir}/${user_name}/.tb" >/dev/null 2>&1; then
          mount -o remount,nosuid,nodev,X-mount.nocanonicalize -- "${qubes_rw_home_base_dir}/${user_name}/.tb"
       fi
-      tb_remount_exec_apply "${home_base_dir}/${user_name}/.tb"
+      ## The bind mount inherits 'noexec' from /var/cache (remount-secure level
+      ## 2 and up). Allow exec only if the home folder allows it too (below
+      ## level 3). Otherwise malware could run from this user-writable folder.
+      home_mount_options="$(findmnt --noheadings --output OPTIONS --target "${home_base_dir}/${user_name}")" \
+         || home_mount_options='noexec'
+      if [[ ",${home_mount_options}," != *",noexec,"* ]]; then
+         tb_remount_exec_apply "${home_base_dir}/${user_name}/.tb"
+      fi
    fi
    if [ -d "${tb_binary_cache_dir}/.cache/tb" ]; then
       mount --bind -o nosuid,nodev,X-mount.nocanonicalize -- "${tb_binary_cache_dir}/.cache/tb" "${home_base_dir}/${user_name}/.cache/tb"
