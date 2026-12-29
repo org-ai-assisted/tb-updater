@@ -1100,8 +1100,7 @@ tb_home_exec_info() {
 
    ## Image build: remount-secure has not run. The mount options there say
    ## nothing about the booted system.
-   ## Not using 'ischroot', because it also reports a chroot for a session with
-   ## its own mount namespace (pam_namespace).
+   ## Not using 'in-chroot-check', because it requires root.
    if [ ! -d "${SYSTEMD_BOOTED_MARKER}" ]; then
       true "INFO: Skipping ${FUNCNAME[0]}, because not booted with systemd."
       return 0
