@@ -1115,7 +1115,7 @@ tb_home_exec_info() {
       consequence="${tb_title} will not start in App Qubes."
       if [ "${tb_install_folder_dot}" = '.tb' ]; then
          ## 'dispvm' mounts only this folder of a Disposable exec.
-         consequence+=" Disposables are not affected."
+         consequence+=" It will still start in Disposables."
       fi
    fi
 
