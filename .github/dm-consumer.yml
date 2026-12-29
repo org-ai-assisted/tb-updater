@@ -19,7 +19,8 @@ dist-ai-tests:
   ## paths, so require the real tool in CI rather than stub it. Core-suite deps ONLY
   ## -- read by the reusable core CI (debian:trixie-slim, strict apt-get install), so
   ## every package here MUST exist in debian.
-  apt-packages: "python3 python3-pytest safe-rm"
+  ## sudo: the tests with real mounts run as root.
+  apt-packages: "python3 python3-pytest safe-rm sudo"
   ## e2e-only Depends of the REAL update-torbrowser, provisioned ONLY by the all-suites
   ## sandbox sweep (a kicksecure guest, best-effort install) via dm-consumer-apt-packages.sh.
   ## The debian:trixie-slim core CI (dist-ai-tests-ci-config.sh) never reads this key, so a
