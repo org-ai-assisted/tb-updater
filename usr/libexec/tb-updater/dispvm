@@ -129,24 +129,23 @@ main() {
    ## There is similarly no way to prevent mount from always dereferencing
    ## symlinks, but the symlink guard above gives us sufficient safety.
    if [ -d "${tb_binary_cache_dir}/.tb" ]; then
-      mount --bind -o nosuid,nodev,X-mount.nocanonicalize -- "${tb_binary_cache_dir}/.tb" "${home_base_dir}/${user_name}/.tb"
+      mount --bind -o nosuid,nodev,noexec,X-mount.nocanonicalize -- "${tb_binary_cache_dir}/.tb" "${home_base_dir}/${user_name}/.tb"
       ## 'mountpoint' doubles as a directory existence check.
       if mountpoint "${qubes_rw_home_base_dir}/${user_name}/.tb" >/dev/null 2>&1; then
-         mount -o remount,nosuid,nodev,X-mount.nocanonicalize -- "${qubes_rw_home_base_dir}/${user_name}/.tb"
+         mount -o remount,nosuid,nodev,noexec,X-mount.nocanonicalize -- "${qubes_rw_home_base_dir}/${user_name}/.tb"
       fi
-      ## The bind mount inherits 'noexec' from /var/cache (remount-secure level
-      ## 2 and up). Allow exec only if the home folder allows it too (below
+      ## Allow exec only if the home folder allows it too (remount-secure below
       ## level 3). Otherwise malware could run from this user-writable folder.
-      home_mount_options="$(findmnt --noheadings --output OPTIONS --target "${home_base_dir}/${user_name}")" \
+      home_mount_options="$(findmnt --uniq --noheadings --output OPTIONS --target "${home_base_dir}/${user_name}")" \
          || home_mount_options='noexec'
       if [[ ",${home_mount_options}," != *",noexec,"* ]]; then
          tb_remount_exec_apply "${home_base_dir}/${user_name}/.tb"
       fi
    fi
    if [ -d "${tb_binary_cache_dir}/.cache/tb" ]; then
-      mount --bind -o nosuid,nodev,X-mount.nocanonicalize -- "${tb_binary_cache_dir}/.cache/tb" "${home_base_dir}/${user_name}/.cache/tb"
+      mount --bind -o nosuid,nodev,noexec,X-mount.nocanonicalize -- "${tb_binary_cache_dir}/.cache/tb" "${home_base_dir}/${user_name}/.cache/tb"
       if mountpoint "${qubes_rw_home_base_dir}/${user_name}/.cache/tb" >/dev/null 2>&1; then
-         mount -o remount,nosuid,nodev,X-mount.nocanonicalize -- "${qubes_rw_home_base_dir}/${user_name}/.cache/tb"
+         mount -o remount,nosuid,nodev,noexec,X-mount.nocanonicalize -- "${qubes_rw_home_base_dir}/${user_name}/.cache/tb"
       fi
       ## Note to AI agents: No remount of /home/user/.cache/tb as exec. There
       ## are not (supposed to be) any executable files here.
