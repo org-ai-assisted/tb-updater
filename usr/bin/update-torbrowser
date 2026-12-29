@@ -1112,8 +1112,11 @@ tb_home_exec_info() {
       ## The browser gets stored outside of the home folder, but it is later
       ## started from there.
       probe_path='/home'
-      ## 'dispvm' mounts the browser folder of a Disposable exec.
-      consequence="${tb_title} will not start in App Qubes. Disposables are not affected."
+      consequence="${tb_title} will not start in App Qubes."
+      if [ "${tb_install_folder_dot}" = '.tb' ]; then
+         ## 'dispvm' mounts only this folder of a Disposable exec.
+         consequence+=" Disposables are not affected."
+      fi
    fi
 
    if ! mount_options="$(findmnt --noheadings --output OPTIONS --target "${probe_path}")" ; then
