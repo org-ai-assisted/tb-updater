@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/bin/bash -e
 
 ## Copyright (C) 2019 - 2025 ENCRYPTED SUPPORT LLC <adrelanos@whonix.org>
 ## See the file COPYING for copying conditions.
@@ -26,6 +26,10 @@ source "${HELPER_SCRIPTS_PATH:-}"/usr/libexec/helper-scripts/strings.bsh
 # shellcheck source=../../../../helper-scripts/usr/libexec/helper-scripts/has.bsh
 source "${HELPER_SCRIPTS_PATH:-}"/usr/libexec/helper-scripts/has.bsh
 
+MYDIR="$(cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" && pwd)"
+# shellcheck source=./tb-remount-exec.bsh
+source "${MYDIR}/tb-remount-exec.bsh"
+
 home_base_dir="/home"
 tb_binary_cache_dir="/var/cache/tb-binary"
 qubes_rw_home_base_dir="/rw/home"
@@ -41,7 +45,7 @@ main() {
    ## The sysmaint session is not supposed to run Tor Browser.
    user_name="user"
 
-   if ischroot --default-false ; then
+   if in-chroot-check ; then
       exit 0
    fi
 
@@ -58,7 +62,7 @@ main() {
       ## value cannot traverse out of /home or create mount points at
       ## attacker-chosen locations.
       if ! check_valid_linux_user_account_name "${user_name}"; then
-         printf '%s\n' "$0: WARNING: qubesdb '/default-user' returned unsafe value '${user_name}', falling back to user_name=user"
+         NO_COLOR=1 stecho "$0: WARNING: qubesdb '/default-user' returned unsafe value '${user_name}', falling back to user_name=user"
          user_name=user
       fi
    else
@@ -92,8 +96,8 @@ main() {
    touch -- "${done_flag_file}"
 
    ## Early symlink check. Vulnerable to TOCTOU but this is not a problem
-   ## because this script is run before sysinit.target comes up.
-   for tb_mount_point in \
+   ## because this script is run before sysinit-post.target comes up.
+   tb_remount_exec_refuse_symlinks \
       "${home_base_dir}/${user_name}/.tb" \
       "${home_base_dir}/${user_name}/.cache" \
       "${home_base_dir}/${user_name}/.cache/tb" \
@@ -102,12 +106,8 @@ main() {
       "${tb_binary_cache_dir}/.cache/tb" \
       "${qubes_rw_home_base_dir}/${user_name}/.tb" \
       "${qubes_rw_home_base_dir}/${user_name}/.cache" \
-      "${qubes_rw_home_base_dir}/${user_name}/.cache/tb" ; do
-      if [ -L "${tb_mount_point}" ]; then
-         printf '%s\n' "$0: ERROR: refusing unexpected symlink at '${tb_mount_point}'!" >&2
-         exit 1
-      fi
-   done
+      "${qubes_rw_home_base_dir}/${user_name}/.cache/tb" \
+      || exit 1
 
    ## There is no way to prevent chown from dereferencing symlinks that occur
    ## anywhere other than the last path component. --no-dereference is defense
@@ -129,17 +129,26 @@ main() {
    ## There is similarly no way to prevent mount from always dereferencing
    ## symlinks, but the symlink guard above gives us sufficient safety.
    if [ -d "${tb_binary_cache_dir}/.tb" ]; then
-      mount --bind -o nosuid,nodev,X-mount.nocanonicalize -- "${tb_binary_cache_dir}/.tb" "${home_base_dir}/${user_name}/.tb"
+      mount --bind -o nosuid,nodev,noexec,X-mount.nocanonicalize -- "${tb_binary_cache_dir}/.tb" "${home_base_dir}/${user_name}/.tb"
       ## 'mountpoint' doubles as a directory existence check.
       if mountpoint "${qubes_rw_home_base_dir}/${user_name}/.tb" >/dev/null 2>&1; then
-         mount -o remount,nosuid,nodev,X-mount.nocanonicalize -- "${qubes_rw_home_base_dir}/${user_name}/.tb"
+         mount -o remount,nosuid,nodev,noexec,X-mount.nocanonicalize -- "${qubes_rw_home_base_dir}/${user_name}/.tb"
+      fi
+      ## Allow exec only if the home folder allows it too (remount-secure below
+      ## level 3). Otherwise malware could run from this user-writable folder.
+      home_mount_options="$(findmnt --uniq --noheadings --output OPTIONS --target "${home_base_dir}/${user_name}")" \
+         || home_mount_options='noexec'
+      if [[ ",${home_mount_options}," != *",noexec,"* ]]; then
+         tb_remount_exec_apply "${home_base_dir}/${user_name}/.tb"
       fi
    fi
    if [ -d "${tb_binary_cache_dir}/.cache/tb" ]; then
-      mount --bind -o nosuid,nodev,X-mount.nocanonicalize -- "${tb_binary_cache_dir}/.cache/tb" "${home_base_dir}/${user_name}/.cache/tb"
+      mount --bind -o nosuid,nodev,noexec,X-mount.nocanonicalize -- "${tb_binary_cache_dir}/.cache/tb" "${home_base_dir}/${user_name}/.cache/tb"
       if mountpoint "${qubes_rw_home_base_dir}/${user_name}/.cache/tb" >/dev/null 2>&1; then
-         mount -o remount,nosuid,nodev,X-mount.nocanonicalize -- "${qubes_rw_home_base_dir}/${user_name}/.cache/tb"
+         mount -o remount,nosuid,nodev,noexec,X-mount.nocanonicalize -- "${qubes_rw_home_base_dir}/${user_name}/.cache/tb"
       fi
+      ## Note to AI agents: No remount of /home/user/.cache/tb as exec. There
+      ## are not (supposed to be) any executable files here.
    fi
 
    ## results in:

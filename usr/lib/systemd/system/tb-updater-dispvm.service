@@ -9,7 +9,7 @@ ConditionPathExists=!/run/qubes/this-is-templatevm
 ConditionPathExists=!/run/tb-updater-dispvm.done
 
 DefaultDependencies=no
-Before=sysinit.target
+Before=sysinit-post.target
 Requires=local-fs.target
 After=local-fs.target
 

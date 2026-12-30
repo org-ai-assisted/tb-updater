@@ -1,6 +1,6 @@
 #!/bin/bash
 
-## Copyright (C) 2012 - 2025 ENCRYPTED SUPPORT LLC <adrelanos@whonix.org>
+## Copyright (C) 2012 - 2026 ENCRYPTED SUPPORT LLC <adrelanos@whonix.org>
 ## See the file COPYING for copying conditions.
 
 # shellcheck source=../../helper-scripts/usr/libexec/helper-scripts/pre.bsh
@@ -71,13 +71,29 @@ tb_chroot_pre_exit() {
 
 download() {
    local in_chroot tool_item
-   local -a chroot_args tool_list
+   local -a chroot_args tool_list mode_args
    in_chroot='false'
    chroot_args=()
-   if ischroot --default-false ; then
+   mode_args=()
+   if in-chroot-check ; then
       in_chroot='true'
       chroot_args=(--is-chroot)
    fi
+
+   ## Meaning of anon_shared_inst_tb values:
+   ##   closed - install; fail closed if the download/verification fails.
+   ##   open   - install; fail open if it fails.
+   ##   none   - do not install Tor Browser at all.
+   if [ "${anon_shared_inst_tb:-}" = "none" ]; then
+      log notice "anon_shared_inst_tb is set to 'none', therefore not installing Tor Browser."
+      return 0
+   fi
+
+   case "${anon_shared_inst_tb:-}" in
+      closed|open)
+         mode_args=(--fail-mode "${anon_shared_inst_tb}")
+         ;;
+   esac
 
    tool_list=(update-torbrowser update-mullvadbrowser)
 
@@ -104,10 +120,11 @@ download() {
          fi
       fi
 
-      if ! log_run notice "${tool_item}" "${chroot_args[@]}" --postinst; then
+      if ! log_run notice "${tool_item}" "${chroot_args[@]}" --postinst "${mode_args[@]}"; then
          if [ "${in_chroot}" = 'true' ] \
             && [ "${anon_shared_inst_tb:-}" = 'closed' ]; then
             log error "update-torbrowser failed! Running in chroot and anon_shared_inst_tb is 'closed', therefore failing closed."
+            tb_chroot_pre_exit
             exit 1
          else
             log warn 'update-torbrowser-failed. Consider running update-torbrowser manually.'

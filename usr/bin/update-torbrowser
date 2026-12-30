@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/bin/bash -e
 
 ## Copyright (C) 2012 - 2025 ENCRYPTED SUPPORT LLC <adrelanos@whonix.org>
 ## See the file COPYING for copying conditions.
@@ -136,6 +136,7 @@ Options:
   --no-install         Download only; do not install.
   --is-chroot          Running inside chroot.
   --postinst           Post-install mode (used by packaging); may drop privileges.
+  --fail-mode MODE     Install failure mode: closed | open (default: open).
 
 Notes:
   - For details, see: man update-torbrowser
@@ -172,25 +173,28 @@ tb_error_handler() {
    local exit_code="$?"
    trap "" ERR
 
+   local bash_command_sanitized
+   bash_command_sanitized="$(printf '%s\n' "${BASH_COMMAND}" | sanitize-string --no-block -- nolimit)"
+
    local MSG="<p>###########################################################
-<br></br>## ${SCRIPTNAME} script bug.
-<br></br>## No panic. Nothing is broken. Just some rare condition
-<br></br>## has been hit. Try again later. There is likely a
-<br></br>## solution for this problem. Please see the News,
-<br></br>## User Help Forum and Documentation.
-<br></br>## <a href=${tb_documentation_base_url_clearnet}/wiki/${tb_wiki}>${tb_documentation_base_url_clearnet}/wiki/${tb_wiki}</a>
-<br></br>## Please report this bug!
-<br></br>##
-<br></br>## who_ami: <code>${who_ami}</code>
-<br></br>## BASH_COMMAND: <code>${BASH_COMMAND}</code>
-<br></br>## exit_code: <code>${exit_code}</code>
-<br></br>##
-<br></br>## output_opts: <code>${output_opts[*]}</code>
-<br></br>## progressbaridx: <code>${progressbaridx}</code>
-<br></br>##
-<br></br>## For debugging, run:
-<br></br>## <code>${SCRIPTNAME}</code> --debug
-<br></br>###########################################################</p>"
+<br>## ${SCRIPTNAME} script bug.
+<br>## No panic. Nothing is broken. Just some rare condition
+<br>## has been hit. Try again later. There is likely a
+<br>## solution for this problem. Please see the News,
+<br>## User Help Forum and Documentation.
+<br>## <a href=${tb_documentation_base_url_clearnet}/wiki/${tb_wiki}>${tb_documentation_base_url_clearnet}/wiki/${tb_wiki}</a>
+<br>## Please report this bug!
+<br>##
+<br>## who_ami: <code>${who_ami}</code>
+<br>## BASH_COMMAND: <code>${bash_command_sanitized}</code>
+<br>## exit_code: <code>${exit_code}</code>
+<br>##
+<br>## output_opts: <code>${output_opts[*]}</code>
+<br>## progressbaridx: <code>${progressbaridx}</code>
+<br>##
+<br>## For debugging, run:
+<br>## <code>${SCRIPTNAME}</code> --debug
+<br>###########################################################</p>"
 
    [ -n "${tb_user_home:-}" ] || tb_user_home=~
    [ -n "${tb_install_folder:-}" ] || tb_install_folder="tb"
@@ -223,6 +227,12 @@ tb_error_handler() {
 ## fires before they are assigned.
 output_opts=()
 progressbaridx=""
+default_if_empty tb_documentation_base_url_clearnet ""
+default_if_empty tb_wiki ""
+default_if_empty TITLE ""
+default_if_empty IDENTIFIER "torbrowser-downloader"
+default_if_empty QUBES_TEMPLATE_MARKER "/run/qubes/this-is-templatevm"
+default_if_empty SYSTEMD_BOOTED_MARKER "/run/systemd/system"
 
 trap "tb_error_handler" ERR
 
@@ -276,7 +286,7 @@ root_check() {
 
 qubes_template_check() {
    local tb_sandbox_exit_code
-   if ! [ -f /run/qubes/this-is-templatevm ]; then
+   if ! [ -f "${QUBES_TEMPLATE_MARKER}" ]; then
       log notice "Not running in a Qubes TemplateVM, ok."
       return 0
    fi
@@ -457,6 +467,18 @@ tb_parse_cmd_options() {
                is_chroot="true"
                shift
                ;;
+           --fail-mode)
+               case "${2:-}" in
+                  closed|open)
+                     export anon_shared_inst_tb="$2"
+                     ;;
+                  *)
+                     log error "--fail-mode requires 'closed' or 'open' (got '${2:-}')."
+                     exit 4
+                     ;;
+               esac
+               shift 2
+               ;;
            --noaskstart)
                noaskstart="true"
                shift
@@ -586,8 +608,8 @@ tb_qubes_dvm_template() {
    fi
 
    local MSG="\
-<p>Do not run <code>${TITLE}</code> in Qubes Disposable Template!<br></br>
-<br></br>
+<p>Do not run <code>${TITLE}</code> in Qubes Disposable Template!<br>
+<br>
 More info: <a href=${tb_documentation_base_url_clearnet}/wiki/${tb_wiki}/Advanced_Users#Running_Tor_Browser_in_Qubes_Template_or_Disposable_Template>${tb_documentation_base_url_clearnet}/wiki/${tb_wiki}/Advanced_Users#Running_Tor_Browser_in_Qubes_Template_or_Disposable_Template</a></p>"
 
    output_gui "${output_opts[@]}" --messagex --titlex "${TITLE}" --typex "error" --message "${MSG}" --done
@@ -614,8 +636,8 @@ output_gui() {
    [[ -v TB_USE_MSGCOLLECTOR ]] || TB_USE_MSGCOLLECTOR=""
    [[ -v outputfunc_verbose ]] || outputfunc_verbose=""
    if [ "${TB_USE_MSGCOLLECTOR:-}" = "false" ]; then
-      while true; do
-         case $1 in
+      while [ "$#" -gt 0 ]; do
+         case "$1" in
             --messagex)
                ## Only show --messagecli. Skip --messagex.
                true "${FUNCNAME[0]}: --messagex END"
@@ -624,10 +646,9 @@ output_gui() {
             --message)
                MSG="$2"
                shift 2
-               break
                ;;
             *)
-               break
+               shift
                ;;
          esac
       done
@@ -1072,6 +1093,53 @@ tb_create_folders() {
    mkdir --parents -- "${TEMP_DIR}"
 }
 
+## Informational only. The browser runs from the home folder and is refused at
+## start by 'torbrowser' if that folder is mounted noexec.
+tb_home_exec_info() {
+   local probe_path mount_options
+
+   ## Image build: remount-secure has not run. The mount options there say
+   ## nothing about the booted system.
+   ## Not using 'in-chroot-check', because it requires root.
+   if [ ! -d "${SYSTEMD_BOOTED_MARKER}" ]; then
+      true "INFO: Skipping ${FUNCNAME[0]}, because not booted with systemd."
+      return 0
+   fi
+
+   probe_path="${tb_home_folder}"
+   if [ "${who_ami}" = 'tb-updater' ]; then
+      ## The browser gets stored outside of the home folder, but it is later
+      ## started from there.
+      probe_path='/home'
+   fi
+
+   if ! mount_options="$(findmnt --noheadings --output OPTIONS --target "${probe_path}")" ; then
+      log notice "Home folder exec: unknown. Could not read the mount options of '${probe_path}'."
+      return 0
+   fi
+
+   if [[ ",${mount_options}," = *",noexec,"* ]]; then
+      log notice "Home folder exec: disabled (noexec). ${tb_title} can be installed, but will not start.
+${tb_title} runs from the home folder, so it needs exec there.
+To enable:
+1. Open System Maintenance Panel.
+   - Non-Qubes: Boot into the SYSMAINT session. The panel starts automatically.
+   - Qubes: In the Template, run: sysmaint-panel
+2. Open 'Mount Security Options' and select a setting that does not enable 'noexec' on /home.
+   Or on the command line: sudo remount-secure --set-level 2
+3. Restart.
+   - Non-Qubes: Reboot into the USER session.
+   - Qubes: Shut down the Template, then restart the App Qube.
+How: https://www.kicksecure.com/wiki/Noexec
+Why: https://www.whonix.org/wiki/Tor_Browser#Noexec"
+      return 0
+   fi
+
+   log notice "Home folder exec: enabled. ${tb_title} needs this to start.
+To disable (${tb_title} will then no longer start): https://www.kicksecure.com/wiki/Noexec
+Why: https://www.whonix.org/wiki/Tor_Browser#Noexec"
+}
+
 tb_connectivity_checks_interfaces() {
    local MSG
    if [ "${running_inside_qubes_template_vm:-}" = "true" ] ; then
@@ -1088,14 +1156,14 @@ tb_connectivity_checks_interfaces() {
    MSG="<p><b>No network access.</b></p>
 
 <p>Please check: <blockquote>Start menu -> System -> systemcheck
-         <br></br>or in Terminal: systemcheck
-         <br></br>or in Terminal with debugging: systemcheck -v</blockquote></p>
+         <br>or in Terminal: systemcheck
+         <br>or in Terminal with debugging: systemcheck -v</blockquote></p>
 
 <p>Run systemcheck on Whonix-Gateway as well.</p>
 
 <p>If systemcheck reports no problems with internet activity and downloading ${tb_title} still fails, please report a bug!</p>
 
-<p>Debugging information:<br/>
+<p>Debugging information:<br>
 /usr/libexec/helper-scripts/check-network-access non-zero exit code.</p>"
 
    output_gui "${output_opts[@]}" --messagex --typex "error" --message "${MSG}" --done
@@ -1126,14 +1194,14 @@ tb_connectivity_checks_tor() {
          MSG="<p><b>Tor not enabled yet.</b></p>
 
 <p>Please check: <blockquote>Start menu -> System -> systemcheck
-              <br></br>or in Terminal: systemcheck
-              <br></br>or in Terminal with debugging: systemcheck -v</blockquote></p>
+              <br>or in Terminal: systemcheck
+              <br>or in Terminal with debugging: systemcheck -v</blockquote></p>
 
 <p>Run systemcheck on Whonix-Gateway as well.</p>
 
 <p>If systemcheck reports no problems with internet activity and downloading ${tb_title} still fails, please report a bug!</p>
 
-<p>Debugging information:<br />
+<p>Debugging information:<br>
 You could use <code>--no-tor-con-check</code> if you think function <code>${FUNCNAME[0]}</code> should be skipped.</p>"
 
          output_gui "${output_opts[@]}" --messagex --typex "error" --message "${MSG}" --done
@@ -1157,11 +1225,11 @@ You could use <code>--no-tor-con-check</code> if you think function <code>${FUNC
          MSG="<p></b>Tor not fully bootstrapped.</b></p>
 
 <p>Possible reasons:
-<br></br>- no internet connectivity</p>
+<br>- no internet connectivity</p>
 
 <p>Please check: <blockquote>Start menu -> System -> systemcheck
-              <br></br>or in Terminal: systemcheck
-              <br></br>or in Terminal with debugging: systemcheck -v</blockquote></p>
+              <br>or in Terminal: systemcheck
+              <br>or in Terminal with debugging: systemcheck -v</blockquote></p>
 
 <p>Run systemcheck on Whonix-Gateway as well.</p>
 
@@ -1209,15 +1277,15 @@ tb_connectivity_checks_curl() {
 
    ## Check if curl failed.
    if [ ! "${curl_exit_code:-}" = "0" ]; then
-      MSG="<p>${curl_download_target_url} could not be reached.</p>
+      MSG="<p>$(sanitize-string -- nolimit "${curl_download_target_url}") could not be reached.</p>
 
 <p>Possible reasons:
-<br></br>- ${TBB_REMOTE_FOLDER} is down
-<br></br>- download location changed</p>
+<br>- $(sanitize-string -- nolimit "${TBB_REMOTE_FOLDER}") is down
+<br>- download location changed</p>
 
 <p>Please check: <blockquote>Start menu -> System -> systemcheck
-              <br></br>or in Terminal: systemcheck
-              <br></br>or in Terminal with debugging: systemcheck -v</blockquote></p>
+              <br>or in Terminal: systemcheck
+              <br>or in Terminal with debugging: systemcheck -v</blockquote></p>
 
 <p>If systemcheck reports no problems with internet activity and downloading ${tb_title} keeps failing, please report a bug!</p>
 
@@ -1381,15 +1449,15 @@ tb_confirm_update() {
          local MSG="\
 <p>Obsolete folders exist. It is recommended to delete them. \
 Otherwise updating <code>${tb_title}</code> in this Template will not result in newly created App Qubes to inherit the updated version of <code>${tb_title}</code>.
-<br />
-<br />To delete these obsolete folders, please run:
-<br />
-<br /><code>safe-rm -r -f -- '/home/${who_ami}/${tb_install_folder_dot}'</code>
-<br /><code>safe-rm -r -f -- '/home/${who_ami}/.cache/${tb_install_folder}'</code>
-<br />
-<br />(Or delete them using a file manager.)
-<br />
-<br />More info: <a href=${tb_documentation_base_url_clearnet}/wiki/${tb_wiki}/Advanced_Users#Qubes-specific>${tb_documentation_base_url_clearnet}/wiki/${tb_wiki}/Advanced_Users#Qubes-specific</a></p>"
+<br>
+<br>To delete these obsolete folders, please run:
+<br>
+<br><code>safe-rm -r -f -- '/home/${who_ami}/${tb_install_folder_dot}'</code>
+<br><code>safe-rm -r -f -- '/home/${who_ami}/.cache/${tb_install_folder}'</code>
+<br>
+<br>(Or delete them using a file manager.)
+<br>
+<br>More info: <a href=${tb_documentation_base_url_clearnet}/wiki/${tb_wiki}/Advanced_Users#Qubes-specific>${tb_documentation_base_url_clearnet}/wiki/${tb_wiki}/Advanced_Users#Qubes-specific</a></p>"
          output_gui "${output_opts[@]}" --messagex --typex "info" --message "${MSG}" --done
 
          output_cli notice "${MSG}"
@@ -1413,13 +1481,13 @@ Otherwise updating <code>${tb_title}</code> in this Template will not result in 
 If you would like to keep your browser profile and update rather than re-downloading ${tb_title}, \
 you must use \
 <a href=${tb_documentation_base_url_clearnet}/wiki/${tb_wiki}#Internal_Updater>${tb_title}'s internal updater</a>. \
-In that case, say no now.<br></br>
-<br></br>
+In that case, say no now.<br>
+<br>
 This program \
 (<a href=${tb_documentation_base_url_clearnet}/wiki/${tb_wiki}#Downloader>${tb_title} Downloader (by ${tb_downloader_developers} developers)</a>) \
-is incapable of keeping user data.<br></br>
-<br></br>
-YOUR BROWSER WILL BE KILLED.<br></br>
+is incapable of keeping user data.<br>
+<br>
+YOUR BROWSER WILL BE KILLED.<br>
 YOUR OLD BROWSER PROFILE INCLUDING BOOKMARKS AND PASSWORDS WILL GET DELETED."
 
    confirmation_screen_learn_more_link="\
@@ -1460,8 +1528,8 @@ To update ${tb_title} inside existing App Qubes, please update ${tb_title} insid
             re_install_or_install_text="Please close ${tb_title} if you want to (re-)install!"
          else
             log error "Failed to compare versions using dpkg.
-<br></br>
-<br></br>tbb_locally_installed_version_detect_success: ${tbb_locally_installed_version_detect_success}"
+<br>
+<br>tbb_locally_installed_version_detect_success: ${tbb_locally_installed_version_detect_success}"
             tb_exit_function 1
          fi
          MSG="\
@@ -1470,8 +1538,8 @@ To update ${tb_title} inside existing App Qubes, please update ${tb_title} insid
 <p>${re_install_or_install_text}</p>
 
 <p>If your currently installed version is:<blockquote>
-   - higher: you are likely target of a downgrade attack, SAY NO NOW.<br></br>
-   - equal : only proceed, if you want to create a new browser profile.<br></br>
+   - higher: you are likely target of a downgrade attack, SAY NO NOW.<br>
+   - equal : only proceed, if you want to create a new browser profile.<br>
    - lower : you should upgrade.</blockquote></p>
 
 <p>${updater_vs_downloader_msg}</p>
@@ -1521,6 +1589,10 @@ y/n?"
 tb_version_processing() {
    if [ "${tb_hard_reset:-}" == "true" ]; then
       tbb_version_stripped="${tbb_version_previous_downloaded_version_stripped}"
+      if ! tb_version_looks_valid "${tbb_version_stripped}"; then
+         log error "in function tb_version_processing: previously downloaded version '${tbb_version_stripped}' is not a valid version number, refusing --reset."
+         tb_exit_function 19
+      fi
    fi
 
    if [ "${tbb_version_stripped:-}" = "" ]; then
@@ -1554,9 +1626,9 @@ tb_reset() {
    if ! test -f "${TBB_PACKAGE_FULL_PATH}" ; then
       local MSG="\
 <p><b>Tor Browser archive file <code>${TBB_PACKAGE_FULL_PATH}</code> not yet downloaded. Run without <code>--reset</code> is required.</b>
-<br/>
-<br/>See:
-<br/><a href=${tb_documentation_base_url_clearnet}/wiki/${tb_wiki}/Advanced_Users#Tor_Browser_Hard_Reset>${tb_documentation_base_url_clearnet}/wiki/${tb_wiki}/Advanced_Users#Tor_Browser_Hard_Reset</a></p>"
+<br>
+<br>See:
+<br><a href=${tb_documentation_base_url_clearnet}/wiki/${tb_wiki}/Advanced_Users#Tor_Browser_Hard_Reset>${tb_documentation_base_url_clearnet}/wiki/${tb_wiki}/Advanced_Users#Tor_Browser_Hard_Reset</a></p>"
       output_gui "${output_opts[@]}" --messagex --typex "error" --message "${MSG}" --done
 
       output_cli error "${MSG}"
@@ -1567,9 +1639,9 @@ tb_reset() {
    if ! test -f "${TBB_SIG_FULL_PATH}" ; then
       local MSG="\
 <p><b>Tor Browser digital (OpenPGP) signature <code>${TBB_SIG_FULL_PATH}</code> not yet downloaded. Run without <code>--reset</code> is required.</b>
-<br/>
-<br/>See:
-<br/><a href=${tb_documentation_base_url_clearnet}/wiki/${tb_wiki}/Advanced_Users#Tor_Browser_Hard_Reset>${tb_documentation_base_url_clearnet}/wiki/${tb_wiki}/Advanced_Users#Tor_Browser_Hard_Reset</a></p>"
+<br>
+<br>See:
+<br><a href=${tb_documentation_base_url_clearnet}/wiki/${tb_wiki}/Advanced_Users#Tor_Browser_Hard_Reset>${tb_documentation_base_url_clearnet}/wiki/${tb_wiki}/Advanced_Users#Tor_Browser_Hard_Reset</a></p>"
       output_gui "${output_opts[@]}" --messagex --typex "error" --message "${MSG}" --done
 
       output_cli error "${MSG}"
@@ -1661,7 +1733,7 @@ ${tb_notify_details}"
    ## Check if curl failed.
    if [ ! "${curl_exit_code:-}" = "0" ]; then
       download_fail_help_set
-      MSG="<p>Failed to download: ${curl_download_target_url}</p>
+      MSG="<p>Failed to download: $(sanitize-string -- nolimit "${curl_download_target_url}")</p>
 
 <p>${DOWNLOAD_FAIL_HELP}</p>
 
@@ -1849,7 +1921,7 @@ tb_openpgp_verify() {
       ##                             sanitize-string above. Never interpolate
       ##                             the raw $sqop_output here.
       MSG="<p><b>Digital signature (OpenPGP) could NOT be verified.</b>
-<br></br>${tb_title} update failed! Try again later.</p>
+<br>${tb_title} update failed! Try again later.</p>
 
 <p>sqop_output: <code>${sqop_output_stripped}</code></p>"
       output_gui "${output_opts[@]}" --messagex --typex "error" --message "${MSG}" --done
@@ -2056,7 +2128,7 @@ Unless you are downgrading, you should abort now and try again later!"
 Unless you are re-installing the same version, you should abort now and try again later!"
          type="warning"
       else
-         error "last_used_sig_creation_unixtime ${last_used_sig_creation_unixtime} \
+         log error "last_used_sig_creation_unixtime ${last_used_sig_creation_unixtime} \
 neither -lt, -gt nor equals sig_creation_unixtime ${sig_creation_unixtime}"
          signature_freshness_msg="Signature freshness comparison unavailable."
          type="error"
@@ -2075,19 +2147,19 @@ neither -lt, -gt nor equals sig_creation_unixtime ${sig_creation_unixtime}"
          ;;
       "slow")
          signature_creation_msg="<b>The signature looks quite old already.</b>
-<br></br>
-<br></br>Either,
-<br></br>- your clock might be fast. ${clock_hint}
-<br></br>- there is really no newer signature yet.
-<br></br>- this is a ${SCRIPTNAME} bug
-<br></br>- this is an attack"
+<br>
+<br>Either,
+<br>- your clock might be fast. ${clock_hint}
+<br>- there is really no newer signature yet.
+<br>- this is a ${SCRIPTNAME} bug
+<br>- this is an attack"
          ;;
       "current")
          signature_creation_msg="According to your system clock, the signature was created ${sig_age_pretty} ago."
          ;;
       *)
          signature_creation_msg="Signature creation age details are unavailable."
-         error "sig_freshness_detail is neither slow, nor current, it is: '${sig_freshness_detail}'"
+         log error "sig_freshness_detail is neither slow, nor current, it is: '${sig_freshness_detail}'"
          return 1
          ;;
    esac
@@ -2121,9 +2193,9 @@ neither -lt, -gt nor equals sig_creation_unixtime ${sig_creation_unixtime}"
 <td>Previous Signature Creation Date:</td><td><tt> <code>${last_used_sig_creation_date}</code></tt></td></tr><tr>
 <td>Last Signature Creation Date    :</td><td><tt> <code>${sig_creation_date}</code></tt></td></tr></table></p>
 <p>${signature_creation_msg}</p>
-<p><u>'sqop' reports</u>:<br></br>
+<p><u>'sqop' reports</u>:<br>
 ${sqop_output_stripped}</p>
-<p><u>'sq' reports</u>:<br></br>
+<p><u>'sq' reports</u>:<br>
 ${sq_output_stripped}</p>
 <p><a href=\"${tb_documentation_base_url_clearnet}/wiki/${tb_wiki}#Installation_Confirmation_Notification\">Learn more about this Installation Confirmation Notification.</a></p>"
 
@@ -2327,14 +2399,14 @@ Extracting ${tb_title}... This could take a moment..."
       ls -la "${tb_extract_temp_folder}" || true
 
       local MSG="<p><b>Could not extract <code>${file_name}</code>!</b>
-<br></br>
-<br></br>(Debugging information:
-<br></br>tb_tar_exit_code: <code>${tb_tar_exit_code}</code>
-<br></br>pv_exit_code: <code>${pv_exit_code}</code>
-<br></br>tar_exit_code: <code>${tar_exit_code}</code>
-<br></br>pv_wrapper_exit_code: <code>${pv_wrapper_exit_code}</code>)
-<br></br>
-<br></br>Please report this bug!</p>"
+<br>
+<br>(Debugging information:
+<br>tb_tar_exit_code: <code>${tb_tar_exit_code}</code>
+<br>pv_exit_code: <code>${pv_exit_code}</code>
+<br>tar_exit_code: <code>${tar_exit_code}</code>
+<br>pv_wrapper_exit_code: <code>${pv_wrapper_exit_code}</code>)
+<br>
+<br>Please report this bug!</p>"
       output_gui "${output_opts[@]}" --messagex --typex "error" --message "${MSG}" --done
 
       output_cli error "${MSG}"
@@ -2386,6 +2458,12 @@ tb_sbom_fragment_write() {
    local fragment_file fragment_tmp sbom_hash sbom_purl sbom_hashes_json field
    fragment_file="${tb_cache_folder}/sbom-fragment.json"
 
+   ## Remove any previous fragment first, so a failed write below cannot leave
+   ## an earlier fragment in the cache for save_sbom_fragment to publish as the
+   ## current version's SBOM.
+   safe-rm --force -- "${fragment_file}" \
+      || log warn "Cannot remove stale SBOM fragment '${fragment_file}'."
+
    [ -n "${tb_sbom_supplier:-}" ] || tb_sbom_supplier="The Tor Project"
    [ -n "${tb_sbom_supplier_url:-}" ] || tb_sbom_supplier_url="https://www.torproject.org"
 
@@ -2434,6 +2512,10 @@ tb_sbom_fragment_write() {
    fi
 
    fragment_tmp="$(mktemp -- "${tb_cache_folder}/sbom-fragment.json.XXXXXX")" || return 1
+   ## Note to AI agents: Using tb_browser_name for the name field, not
+   ## tb_title. CycloneDX expects a "shortened, single name of the component"
+   ## here and gives "tomcat-catalina" as an example. "tor-browser" is the
+   ## default value of tb_browser_name and matches that pattern.
    if ! cat > "${fragment_tmp}" <<EOF
 {
   "type": "application",
@@ -2519,7 +2601,7 @@ Skipping question to start '${tb_title}'."
 
 <p>Not asking to start ${tb_title}, because running in a Template.</p>
 
-<p>To run '${tb_title}', start an App Qube, Standalone or Disposable, then run:<br />
+<p>To run '${tb_title}', start an App Qube, Standalone or Disposable, then run:<br>
 <code>${tb_bin}</code></p>"
          output_gui "${output_opts[@]}" --messagex --typex "info" --message "${MSG}" --done
 
@@ -2532,7 +2614,7 @@ Skipping question to start '${tb_title}'."
    MSG="<p>Finished installing ${tb_title}. Can be found in ${tb_browser_folder}.</p>
 
 <p>Please donate!
-<br></br><a href=${tb_documentation_base_url_clearnet}/wiki/Donate>${tb_documentation_base_url_clearnet}/wiki/Donate</a></p>"
+<br><a href=${tb_documentation_base_url_clearnet}/wiki/Donate>${tb_documentation_base_url_clearnet}/wiki/Donate</a></p>"
    local question="Start ${tb_title}?"
    local button="yesno"
    local answer
@@ -2579,6 +2661,7 @@ main_function() {
    tb_run_function tb_stdin
    tb_run_function tb_qubes_dvm_template
    tb_run_function tb_create_folders
+   tb_run_function tb_home_exec_info
    tb_run_function tb_local_version_detection
 
    if [ "${tb_hard_reset:-}" == "true" ]; then
