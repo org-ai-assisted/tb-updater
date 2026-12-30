@@ -97,15 +97,15 @@ jobs:
           ##                 protocol wtype needs to reach a separate-process
           ##                 Qt client;
           ##   wtype         sends Alt+Y to confirm each yes/no dialog;
-          ##   qtwayland5    the Qt 'wayland' platform plugin the dialogs load;
-          ##   python3-pyqt5 the dialogs' toolkit (also pulled by msgcollector,
+          ##   qt6-wayland   the Qt 'wayland' platform plugin the dialogs load;
+          ##   python3-pyqt6 the dialogs' toolkit (also pulled by msgcollector,
           ##                 pinned here so the gui scenario cannot silently
           ##                 lose it).
           apt-get install -y --no-install-recommends \
             sq sqop libarchive-tools safe-rm \
             curl jq psmisc pv iproute2 python3 \
             faketime acl \
-            labwc wtype qtwayland5 python3-pyqt5
+            labwc wtype qt6-wayland python3-pyqt6
 
       - name: Checkout tb-updater
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -116,6 +116,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: ${{ github.repository_owner }}/dist-ai
+          ref: ${{ github.repository_owner == 'org-ai-assisted' && 'ai' || 'master' }}
           path: _dist-ai
           persist-credentials: false
 
